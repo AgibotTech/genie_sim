@@ -202,10 +202,11 @@ def get_quaternion_wxyz_from_rotation_matrix(rotation_matrix):
     Convert a 3x3 rotation matrix to a quaternion in the wxyz format.
 
     Parameters:
-    R (numpy array): A 3x3 rotation matrix.
+    rotation_matrix (numpy array): A 3x3 rotation matrix, or a batch of them.
 
     Returns:
-    numpy array: A 4x1 quaternion in the wxyz format.
+    numpy array: A quaternion (or batch of quaternions) in the wxyz format;
+    shape ``(4,)`` for a single matrix and ``(N, 4)`` for a batch.
     """
     # Convert the rotation matrix to a quaternion
     rot = R.from_matrix(rotation_matrix)
