@@ -36,6 +36,11 @@ if [[ "${GENIESIM_TELEOP_ARM_ONLY:-0}" == "1" ]]; then
     TELEOP_ARM_ONLY_ARGS=" --arm_only"
     echo "Info: Pico teleop arm-only mode enabled"
 fi
+# GENIESIM_TELEOP_DEVICE=<type> forwards --device_type to the teleop loop (default pico).
+if [[ -n "${GENIESIM_TELEOP_DEVICE:-}" ]]; then
+    TELEOP_ARM_ONLY_ARGS+=" --device_type ${GENIESIM_TELEOP_DEVICE}"
+    echo "Info: teleop device: ${GENIESIM_TELEOP_DEVICE}"
+fi
 
 REPO_IN_CONTAINER="${GENIESIM_WORKSPACE:-/workspace}"
 TELEOP_SRC="${REPO_IN_CONTAINER}/source/geniesim_teleop/src"

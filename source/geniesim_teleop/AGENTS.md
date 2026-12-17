@@ -343,6 +343,7 @@ fails the session; it must not mark the recording complete.
 | `GENIESIM_TELEOP_SIM_PY` | Prepared ordinary simulator interpreter, default `python3.12`. |
 | `GENIESIM_TELEOP_INTERFACE` | Default for `--interface`; also forwarded by `autoteleop.sh` during network preflight. |
 | `GENIESIM_TELEOP_HOST_IP` | Default for `--host_ip`; also supported by `autoteleop.sh`. Set only one network selector. |
+| `GENIESIM_TELEOP_DEVICE` | `autoteleop.sh` only: forwarded as `--device_type` to `geniesim_teleop.teleop`; unset keeps the default `pico`. |
 | `GENIESIM_WUJI_CONTAINER` | Wuji launcher container, default `geniesim4`; independent of collection's selection. |
 | `GENIESIM_WUJI_WORKSPACE` | Wuji container checkout path, default `/workspace`. |
 | `GENIESIM_WUJI_SIM_PY` | Prepared Wuji simulator interpreter, default `python3.12`. ROS/SDK children use system Python. |
