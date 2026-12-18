@@ -135,6 +135,33 @@ def test_hidden_uninitialized_batch_waits_for_real_visible_transform():
     np.testing.assert_allclose(UsdGeom.XformCache().GetLocalToWorldTransform(prim).ExtractTranslation(), [1, 2, 3])
 
 
+def test_wide_wrist_lut_tracks_calibration_not_pose(monkeypatch):
+    from genie_sim_engine_core.common import render_layer
+
+    scene = scene_module.SnapshotScene(Usd.Stage.CreateInMemory())
+    lens = dict(model="opencvFisheye", fx=36, fy=36, cx=48, cy=38, max_fov_deg=204)
+    config = scene_module.validate_cameras([dict(_camera("wrist"), calibration=lens)], 96, 76)[0]
+    path = scene.camera(config, 96, 76)
+    prim = scene.stage.GetPrimAtPath(path)
+    model = prim.GetAttribute("omni:lensdistortion:model")
+    assert model.Get() == "lut"
+    textures = [
+        Path(prim.GetAttribute("omni:lensdistortion:lut:" + key).Get().resolvedPath)
+        for key in ("rayEnterDirectionTexture", "rayExitPositionTexture")
+    ]
+    assert all(p.is_file() for p in textures)
+    with monkeypatch.context() as patch:
+        patch.setattr(render_layer, "author_lut_fisheye", lambda *a, **kw: pytest.fail("rebaked on pose change"))
+        config["eye"][0] += 1
+        scene.camera(config, 96, 76)
+        assert prim.GetAttribute("xformOp:translate").Get()[0] == config["eye"][0]
+    config["calibration"]["max_fov_deg"] = 180
+    scene.camera(config, 96, 76)
+    assert model.Get() == "opencvFisheye"
+    scene.close()
+    assert not any(p.exists() for p in textures)
+
+
 def test_camera_looks_at_target_with_requested_vertical_fov_and_roll():
     scene = scene_module.SnapshotScene(Usd.Stage.CreateInMemory())
     config = scene_module.validate_cameras([_camera()], 640, 480)[0]

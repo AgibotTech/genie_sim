@@ -63,6 +63,8 @@ cameras:
     - 0.25342710597005064
     - -0.05216050060650271
   model: opencvFisheye
+  # The farthest corner needs 202.21 degrees including the off-centre principal point.
+  max_fov_deg: 204
 - prim_path: hand_r_base_link/Right_Camera
   frame_id: hand_r_base_link
   topic:
@@ -95,3 +97,4 @@ cameras:
     - 0.9609736010786597
     - -0.11940325005517463
   model: opencvFisheye
+  max_fov_deg: 204

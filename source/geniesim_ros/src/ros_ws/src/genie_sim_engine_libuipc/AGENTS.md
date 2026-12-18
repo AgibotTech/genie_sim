@@ -52,6 +52,10 @@ Runtime acceptance and current limits are described in [DESIGN.md](DESIGN.md).
 
 ## Recorded in-process sequences
 
+Wuji benchmark wrist cameras declare `max_fov_deg` in the shared camera YAML.
+Assembly writes the wide fisheye ray tables in `lens/` beside `render_layer.usda`.
+Keep these files together when moving an assembled scene.
+
 The three Wuji benchmark tasks use one engine, renderer and CPU MuJoCo worker
 across their material layouts. `libuipc.episode_sequence` in the startup scene
 YAML preloads each episode's fresh `state_recording` and `material` mapping.

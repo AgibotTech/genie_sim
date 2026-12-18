@@ -38,7 +38,9 @@ Run Tier 1 first, then Tier 2 reference robots. Robot family support follows
 Tier 1 does not imply that experimental cloth/chef solvers have completed
 runtime acceptance. The separate `scene_flat_g2_sp_chef_wuji_eval` scene uses
 `launcher_newton_wuji_eval` for procedural evaluation and frozen observations;
-it is outside this manual scene matrix.
+it is outside this manual scene matrix. In the Isaac snapshot preview, check
+both 960×768 wrists for scene detail out to the corners. Their calibrated
+fisheyes use a 204° ray table; the head remains an OpenCV pinhole camera.
 
 ### Tier 1 — G2 Isaac/Newton
 

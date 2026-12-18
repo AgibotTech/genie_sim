@@ -215,6 +215,11 @@ rendering consumes the same frozen state for all camera products; its
 [GPU completion contract](../genie_sim_render/docs/SYNC_CAPTURE.md) is separate
 from physical time.
 
+The Wuji wrist sensor corners require rays beyond the forward hemisphere.
+For fisheyes with a declared field above 180 degrees, assembly bakes the
+OpenCV calibration into the shared RTX lens tables. The Isaac renderer keeps
+that projection while the manifest retains the original OpenCV intrinsics.
+
 The `geniesim_physical_state_v1` archive contains a JSON manifest, JSONL index
 and raw `particle_q`, `particle_qd`, `body_q`, `body_qd`, `joint_q`, `joint_qd`
 streams. Raw `body_q` remains body-origin `xyz+xyzw`, with authored-root bindings

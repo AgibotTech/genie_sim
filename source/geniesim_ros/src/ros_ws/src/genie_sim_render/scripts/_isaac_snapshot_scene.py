@@ -97,6 +97,10 @@ def validate_cameras(cameras: Any, width: Any, height: Any) -> list[dict[str, An
                     raise ValueError(f"camera {name} has nonfinite calibration")
             if min(calibration["fx"], calibration["fy"]) <= 0:
                 raise ValueError(f"camera {name} has invalid focal lengths")
+            if "max_fov_deg" in calibration:
+                calibration["max_fov_deg"] = float(calibration["max_fov_deg"])
+                if not 0 < calibration["max_fov_deg"] <= 360:
+                    raise ValueError(f"camera {name} has invalid max_fov_deg")
             row["calibration"] = calibration
         result.append(row)
     return result
@@ -113,6 +117,7 @@ class SnapshotScene:
         self._batches: set[str] = set()
         self._materials: dict[tuple[Any, ...], Any] = {}
         self._texture_dir: TemporaryDirectory | None = None
+        self._fisheye_lenses: dict[str, str] = {}
         self._robot_descriptor: tuple[str, str] | None = None
         self._robot_paths: dict[str, Any] = {}
         self._robot_scales: dict[str, tuple[float, ...]] = {}
@@ -151,6 +156,11 @@ class SnapshotScene:
     def direct_path(self, name: str) -> str:
         return "/World/Direct/" + _key(name)
 
+    def _texture_root(self) -> Path:
+        if self._texture_dir is None:
+            self._texture_dir = TemporaryDirectory(prefix="genie-isaac-textures-")
+        return Path(self._texture_dir.name)
+
     def _texture_path(self, texture: Any) -> str:
         if isinstance(texture, str):
             path = Path(texture).expanduser().resolve(strict=True)
@@ -162,10 +172,8 @@ class SnapshotScene:
             raise ValueError("texture must be a uint8 HxWx3/4 image or an existing image path")
         from PIL import Image
 
-        if self._texture_dir is None:
-            self._texture_dir = TemporaryDirectory(prefix="genie-isaac-textures-")
         digest = hashlib.sha256(str(pixels.shape).encode() + pixels.tobytes()).hexdigest()
-        path = Path(self._texture_dir.name) / f"{digest}.png"
+        path = self._texture_root() / f"{digest}.png"
         if not path.exists():
             Image.fromarray(pixels).save(path, format="PNG")
         return str(path)
@@ -697,6 +705,7 @@ class SnapshotScene:
 
     def close(self) -> None:
         """Release only worker-owned texture files, never authored assets."""
+        self._fisheye_lenses.clear()
         if self._texture_dir is not None:
             self._texture_dir.cleanup()
             self._texture_dir = None
@@ -754,14 +763,29 @@ class SnapshotScene:
         cam.CreateHorizontalApertureAttr(vertical * width / height)
         calibration = camera.get("calibration")
         if calibration is not None:
-            from genie_sim_engine_core.common.render_layer import author_opencv_fisheye, author_opencv_pinhole
+            from genie_sim_engine_core.common.render_layer import author_fisheye_lens, author_opencv_pinhole
 
             fx, fy, cx, cy = (calibration[key] for key in ("fx", "fy", "cx", "cy"))
             cam.CreateHorizontalApertureAttr(width / fx)
             cam.CreateVerticalApertureAttr(height / fy)
             cam.CreateHorizontalApertureOffsetAttr((cx - width / 2) / fx)
             cam.CreateVerticalApertureOffsetAttr((cy - height / 2) / fy)
-            author = author_opencv_fisheye if calibration["model"] == "opencvFisheye" else author_opencv_pinhole
-            author(cam.GetPrim(), calibration, width, height)
+            if calibration["model"] == "opencvFisheye":
+                # Poses change on every snapshot; ray tables only depend on the lens and image size.
+                key = _key(str((path, width, height, sorted(calibration.items()))))
+                if self._fisheye_lenses.get(path) != key:
+                    author_fisheye_lens(
+                        cam.GetPrim(),
+                        cam_cfg=calibration,
+                        intrinsic=calibration,
+                        width=width,
+                        height=height,
+                        out_dir=self._texture_root(),
+                        name=key,
+                    )
+                    self._fisheye_lenses[path] = key
+            else:
+                self._fisheye_lenses.pop(path, None)
+                author_opencv_pinhole(cam.GetPrim(), calibration, width, height)
         cam.CreateClippingRangeAttr(Gf.Vec2f(0.01, 1000.0))
         return path

@@ -397,7 +397,8 @@ def author_lut_fisheye(
 
     The two EXR tables are written under ``<out_dir>/lens/`` and referenced by a
     path relative to ``render_layer.usda``, so the scene directory stays
-    relocatable.
+    relocatable. Anonymous snapshot layers have no directory to resolve
+    relative paths against, so they use the worker's absolute texture paths.
 
     Raises rather than falling back to ``opencvFisheye`` on failure, and that is
     deliberate: ``render_node.cpp`` sizes its black mask from the scene YAML's
@@ -447,12 +448,10 @@ def author_lut_fisheye(
 
     pfx = "omni:lensdistortion:lut"
     prim.CreateAttribute("omni:lensdistortion:model", Sdf.ValueTypeNames.Token).Set("lut")
-    prim.CreateAttribute(f"{pfx}:rayEnterDirectionTexture", Sdf.ValueTypeNames.Asset).Set(
-        f"./{LENS_LUT_SUBDIR}/{enter.name}"
-    )
-    prim.CreateAttribute(f"{pfx}:rayExitPositionTexture", Sdf.ValueTypeNames.Asset).Set(
-        f"./{LENS_LUT_SUBDIR}/{exit_.name}"
-    )
+    anonymous = prim.GetStage().GetEditTarget().GetLayer().anonymous
+    for attr, texture in (("rayEnterDirectionTexture", enter), ("rayExitPositionTexture", exit_)):
+        path = str(texture.resolve()) if anonymous else f"./{LENS_LUT_SUBDIR}/{texture.name}"
+        prim.CreateAttribute(f"{pfx}:{attr}", Sdf.ValueTypeNames.Asset).Set(path)
     prim.CreateAttribute(f"{pfx}:nominalWidth", Sdf.ValueTypeNames.Float).Set(float(width))
     prim.CreateAttribute(f"{pfx}:nominalHeight", Sdf.ValueTypeNames.Float).Set(float(height))
     prim.CreateAttribute(f"{pfx}:opticalCenter", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(geom["cx"], geom["cy"]))
