@@ -207,8 +207,14 @@ def merge_camera(root):
 
     global_idx = 0
 
-    # Sort by camera_0, camera_1, ... order
-    for camera_dir in sorted(root.glob("camera_*")):
+    def chunk_order(path):
+        suffix = path.name.removeprefix("camera_")
+        if suffix.isascii() and suffix.isdecimal():
+            return (0, int(suffix), path.name)
+        return (1, 0, path.name)
+
+    # Match the numeric chunk order used for joints and state.
+    for camera_dir in sorted(root.glob("camera_*"), key=chunk_order):
         if not camera_dir.is_dir():
             continue
         for seq_dir in sorted(
