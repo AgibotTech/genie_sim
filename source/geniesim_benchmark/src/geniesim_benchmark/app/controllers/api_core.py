@@ -33,6 +33,7 @@ from isaacsim.core.utils.stage import add_reference_to_stage, update_stage
 from isaacsim.core.utils.stage import get_current_stage
 from isaacsim.core.utils.xforms import get_world_pose
 
+from geniesim_benchmark.benchmark.camera_lens import calibration_model, prepare_wrist_camera
 from geniesim_benchmark.camera_calibration import capture_calibrations
 from geniesim_benchmark.plugins.logger import Logger
 from geniesim_benchmark.app.render_scheduler import RenderCallTimeout, RenderLoopScheduler
@@ -2101,6 +2102,7 @@ class APICore:
             self.robot_interface.register_perception(self._stage, self.robot_prim_path)
         # cams
         for camera in self.robot_cfg.cameras:
+            prepare_wrist_camera(self._stage.GetPrimAtPath(camera), self.robot_name)
             self.robot_interface.register_camera(
                 camera,
                 self.robot_cfg.cameras[camera],
@@ -3450,7 +3452,7 @@ class APICore:
         camera_intrinsic_info = {}
         for prim in self.camera_prim_list:
             camera = stage.GetPrimAtPath(prim)
-            model = camera.GetAttribute("omni:lensdistortion:model").Get()
+            model = calibration_model(camera)
             # Older pinhole assets may omit the model token but author fx.
             if model is None and camera.GetAttribute("omni:lensdistortion:opencvPinhole:fx").Get() is not None:
                 model = "opencvPinhole"
