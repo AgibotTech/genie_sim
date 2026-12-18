@@ -272,12 +272,17 @@ def _set_camera_intrinsics(prim, cam: CameraConfig, focal_length: float = 1.0) -
     prim.GetAttribute("verticalAperture").Set(vertical_aperture)
     prim.GetAttribute("horizontalApertureOffset").Set((cam.cx - cam.width / 2) * focal_length / cam.fx)
     prim.GetAttribute("verticalApertureOffset").Set((cam.cy - cam.height / 2) * focal_length / cam.fy)
-    author = author_opencv_fisheye if getattr(cam, "model", "").lower() == "opencvfisheye" else author_opencv_pinhole
+    # The assembled ray LUT already encodes the OpenCV calibration beyond 180 degrees.
+    # Reauthoring the built-in fisheye here would clip those rays again.
+    fisheye = getattr(cam, "model", "").lower() == "opencvfisheye"
+    if fisheye and prim.GetAttribute("omni:lensdistortion:model").Get() == "lut":
+        return
+    author = author_opencv_fisheye if fisheye else author_opencv_pinhole
     author(
         prim,
         {
             **{key: getattr(cam, key) for key in ("fx", "fy", "cx", "cy", "k1", "k2", "p1", "p2", "k3")},
-            "k4": getattr(cam, "k4", 0.0) if getattr(cam, "model", "").lower() == "opencvfisheye" else 0.0,
+            "k4": getattr(cam, "k4", 0.0) if fisheye else 0.0,
         },
         cam.width,
         cam.height,

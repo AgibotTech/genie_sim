@@ -129,3 +129,29 @@ def test_calibration_authors_an_off_centre_non_square_lens():
     assert prim.GetAttribute("verticalAperture").Get() == pytest.approx(400 / 240)
     assert prim.GetAttribute("horizontalApertureOffset").Get() == pytest.approx(-30 / 300)
     assert prim.GetAttribute("verticalApertureOffset").Get() == pytest.approx(-20 / 240)
+
+
+@pytest.mark.parametrize("fov, expected", [(180, "opencvFisheye"), (204, "lut")])
+def test_camera_setup_preserves_assembled_wide_fisheye(tmp_path, fov, expected):
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom
+    from genie_sim_engine_core.common.render_layer import author_fisheye_lens
+
+    layer = str(tmp_path / "render_layer.usda")
+    stage = Usd.Stage.CreateNew(layer)
+    prim = UsdGeom.Camera.Define(stage, "/Camera").GetPrim()
+    intrinsic = dict(fx=36.3, fy=36.3, cx=48.3, cy=37.3, k1=-0.00248, k2=0, k3=-0.001355, k4=0.000239, p1=0, p2=0)
+    camera = SimpleNamespace(width=96, height=77, model="opencvFisheye", **intrinsic)
+    author_fisheye_lens(
+        prim, cam_cfg={"max_fov_deg": fov}, intrinsic=intrinsic, width=96, height=77, out_dir=tmp_path, name="wrist"
+    )
+    stage.GetRootLayer().Save()
+    # Isaac references the assembled layer, then sets up the camera on the live stage.
+    live = Usd.Stage.CreateInMemory()
+    wrist = live.DefinePrim("/Wrist")
+    wrist.GetReferences().AddReference(layer, "/Camera")
+    _extract(["_set_camera_intrinsics"], {})["_set_camera_intrinsics"](wrist, camera)
+    assert wrist.GetAttribute("omni:lensdistortion:model").Get() == expected
+    if expected == "lut":
+        for key in ("rayEnterDirectionTexture", "rayExitPositionTexture"):
+            assert Path(wrist.GetAttribute("omni:lensdistortion:lut:" + key).Get().resolvedPath).is_file()

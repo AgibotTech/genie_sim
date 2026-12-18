@@ -461,9 +461,8 @@ def author_render_layer(
             # convention). Default is identity (camera coincident with the parent link).
             _render_layer.author_camera_pose_from_extrinsic(dst_cam.GetPrim(), cam_cfg.get("extrinsic") or {})
 
-        # Lens distortion: when the yaml marks this camera as a fisheye, author the
-        # OpenCvFisheye schema so ovrtx renders the barrel distortion. Pose/aperture come from
-        # the mirror/synthesize block above; this only adds the omni:lensdistortion:* attrs.
+        # Wide fisheyes need a ray LUT to trace the corners beyond the forward hemisphere.
+        # The mirror/synthesize block above already provides pose and aperture.
         # ``opencvPinhole`` is the same deal for lenses that calibrate as an OpenCV pinhole
         # (the head stereo pair) -- it authors the full rational k1..k6 + p1/p2. Note the
         # intrinsic dict handed over here is the RAW yaml mapping, not the CameraIntrinsic
@@ -471,8 +470,16 @@ def author_render_layer(
         # the published CameraInfo, still stop at k4).
         cam_model = (cam_cfg.get("model") or "").strip().lower()
         if cam_model == "opencvfisheye":
-            _render_layer.author_opencv_fisheye(dst_cam.GetPrim(), cam_cfg.get("intrinsic") or {}, cam_w, cam_h)
-            print(f"[assemble_scene] camera[{i}]: applied OpenCvFisheye lens distortion")
+            lens = _render_layer.author_fisheye_lens(
+                dst_cam.GetPrim(),
+                cam_cfg=cam_cfg,
+                intrinsic=cam_cfg.get("intrinsic") or {},
+                width=cam_w,
+                height=cam_h,
+                out_dir=output_dir,
+                name=f"Cam_{i}",
+            )
+            print(f"[assemble_scene] camera[{i}]: {lens}")
         elif cam_model == "opencvpinhole":
             _render_layer.author_opencv_pinhole(dst_cam.GetPrim(), cam_cfg.get("intrinsic") or {}, cam_w, cam_h)
             print(f"[assemble_scene] camera[{i}]: applied OpenCvPinhole lens distortion")
@@ -988,6 +995,7 @@ def assemble_scene(
                 k3=float(intrinsic.get("k3", 0.0)),
                 k4=float(intrinsic.get("k4", 0.0)),
                 model=(cam_cfg.get("model") or "").strip(),
+                max_fov_deg=float(cam_cfg.get("max_fov_deg", cam_cfg.get("mask_fov_deg")) or 0.0),
                 min_range=float(sensor.get("min_range", 0.01)),
                 max_range=float(sensor.get("max_range", 10000.0)),
                 is_free_cam=False,
