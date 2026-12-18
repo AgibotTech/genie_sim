@@ -23,6 +23,8 @@ def camera_calibration(stage, camera_path, base_path, params, rgb, depth, snapsh
     """Intrinsics/extrinsics for one render product, validated against its render."""
     from pxr import UsdGeom
 
+    from geniesim_benchmark.benchmark.camera_lens import calibration_model
+
     result = {
         "available": False,
         "snapshot_id": snapshot_id,
@@ -34,11 +36,11 @@ def camera_calibration(stage, camera_path, base_path, params, rgb, depth, snapsh
         if rgb is None or depth is None or tuple(rgb.shape[:2]) != tuple(depth.shape):
             raise ValueError("RGB/depth dimensions differ or sensor missing")
         height, width = depth.shape
-        if list(params["renderProductResolution"]) != [width, height]:
-            raise ValueError("render product resolution mismatch")
         prim, base = stage.GetPrimAtPath(camera_path), stage.GetPrimAtPath(base_path)
         if not prim.IsValid() or not base.IsValid():
             raise ValueError("camera/base prim unavailable")
+        if list(params["renderProductResolution"]) != [width, height]:
+            raise ValueError("render product resolution mismatch")
         cache = UsdGeom.XformCache(0.0)
         camera_world = np.asarray(cache.GetLocalToWorldTransform(prim), dtype=float).T
         base_world = np.asarray(cache.GetLocalToWorldTransform(base), dtype=float).T
@@ -71,7 +73,7 @@ def camera_calibration(stage, camera_path, base_path, params, rgb, depth, snapsh
             value = prim.GetAttribute(name).Get()
             return default if value is None else value
 
-        lens = attr("omni:lensdistortion:model", "pinhole")
+        lens = calibration_model(prim) or "pinhole"
         if attr("projection", "perspective") != "perspective":
             raise ValueError("unsupported non-perspective projection")
         if lens == "opencvPinhole":
@@ -84,6 +86,14 @@ def camera_calibration(stage, camera_path, base_path, params, rgb, depth, snapsh
                 float(attr(prefix + key, 0)) for key in ("k1", "k2", "p1", "p2", "k3", "k4", "k5", "k6")
             ]
             model = "opencv_pinhole"
+        elif lens == "opencvFisheye":
+            prefix = "omni:lensdistortion:opencvFisheye:"
+            size = list(attr(prefix + "imageSize"))
+            sx, sy = width / size[0], height / size[1]
+            fx, fy = float(attr(prefix + "fx")) * sx, float(attr(prefix + "fy")) * sy
+            cx, cy = float(attr(prefix + "cx")) * sx, float(attr(prefix + "cy")) * sy
+            distortion = [float(attr(prefix + key, 0)) for key in ("k1", "k2", "k3", "k4")]
+            model = "opencv_fisheye"
         elif lens in ("pinhole", "") and params["cameraModel"] == "pinhole":
             if attr("cameraProjectionType", "pinhole") != "pinhole":
                 raise ValueError("unsupported legacy lens projection")
