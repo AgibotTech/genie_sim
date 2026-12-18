@@ -61,7 +61,7 @@ Anything not consumed by the verb is forwarded verbatim to
 | `--port=N` | VR server port (default `8080`) |
 | `--config=F` | Task YAML (default benchmark `config/teleop.yaml`); resolves robot from `eval_tasks/<task_name>.json` |
 | `--robot_cfg=F` | Optional assertion; must match the task's `robot.robot_cfg` |
-| `--device_type=T` | Teleop device (default `pico`) |
+| `--device_type=T` | Teleop device: `pico` (default) or `keyboard` |
 | `--arm_only` | Publish only arm targets; leave hand and whole-body joints to external controllers |
 
 ### Interpreter selection
@@ -80,7 +80,7 @@ src/geniesim_teleop/
   start_chassis.py    # original ROS servo with teleop-local overrides
   wuji/               # isolated launcher, arm-only Pico, hand/arm merger, standalone hand bridge, SDK adapter, model generation
   utils/              # logger, ros_utils, ros_nodes, vr_server, name/transform utils
-  devices/            # teleop_device (base), pico_device (Pico VR driver)
+  devices/            # teleop_device (base), pico_device (Pico VR driver), keyboard_device (keyboard: pynput or Isaac window)
   config/             # robot_interface.py — robot descriptors (G2)
   data_recording/     # rosbag → HDF5 pipeline (extract_ros_bag, process_data, sim_data_converter)
   app/                # prebuilt motion-control runtime (binaries, robot cfg, vendored msgs) — shipped as package-data
@@ -397,6 +397,30 @@ stream contract.
 
 ```bash
 geniesim teleop run --device_type=pico --port=8080
+```
+
+### Keyboard teleop from the Isaac Sim window
+
+Add this to the task YAML passed to both the sim and the teleop loop:
+
+```yaml
+teleop:
+  keyboard:
+    source: isaac   # default pynput: reads keys from the whole X desktop
+    port: 8098      # loopback UDP, Isaac -> teleop
+```
+
+With `source: isaac`, `geniesim_benchmark/app/keyboard_forward.py` (started by
+`app.py`, GUI runs only) captures the teleop keys while the Isaac window is
+focused, consumes them before Kit hotkeys, and streams the held-key set to
+`KeyboardDevice`. F2 toggles capture. Focus loss or 0.5 s without a frame
+releases every key. Ready-made configs: `teleop_keyboard_open_door.yaml`,
+`teleop_keyboard_phone_packaging.yaml` in `geniesim_benchmark/config/`.
+
+```bash
+GENIESIM_TELEOP_DEVICE=keyboard \
+GENIESIM_TELEOP_CONFIG=/workspace/source/geniesim_benchmark/src/geniesim_benchmark/config/teleop_keyboard_open_door.yaml \
+  ./source/geniesim_teleop/scripts/autoteleop.sh
 ```
 
 ### Launch the in-process bridge

@@ -196,6 +196,16 @@ def main():
     inference_wait = InferenceWaitGate(cfg.app.headless and os.environ.get("GENIESIM_IDLE_KIT_DURING_INFERENCE") == "1")
     task_manager.start()
 
+    # Keyboard teleop reading keys from this window (teleop.keyboard.source: isaac).
+    keyboard_forwarder = None
+    if ps.get("teleop.keyboard.source") == "isaac" and not cfg.app.headless:
+        try:
+            from geniesim_benchmark.app.keyboard_forward import DEFAULT_PORT, KeyboardForwarder
+
+            keyboard_forwarder = KeyboardForwarder(port=int(ps.get("teleop.keyboard.port") or DEFAULT_PORT))
+        except Exception as error:
+            print(f"Keyboard teleop forwarding disabled: {type(error).__name__}: {error}", flush=True)
+
     step = 0
     exit_code = 0
     shutdown_started_at = None
@@ -276,6 +286,11 @@ def main():
         # Shutdown runs its own deadlines; the watchdog only guards loop steps.
         watchdog.stop()
         print("Shutting down...")
+        if keyboard_forwarder is not None:
+            try:
+                keyboard_forwarder.shutdown()
+            except Exception as error:
+                print(f"Keyboard forwarder shutdown failed: {error}", flush=True)
         if task_manager.is_alive():
             if not api_core.shutdown_requested():
                 api_core.request_shutdown("app_finalization")

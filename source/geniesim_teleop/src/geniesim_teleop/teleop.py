@@ -23,7 +23,7 @@ from geniesim_teleop.config.robot_interface import (
     RIGHT_ARM_JOINT_NAMES,
 )
 from geniesim_teleop.config.task_config import load_teleop_task, robot_family
-from geniesim_teleop.devices.pico_device import ControllerPoseClutch, PicoDevice
+from geniesim_teleop.devices.keyboard_device import KeyboardDevice
 from geniesim_teleop.utils.logger import Logger
 from geniesim_teleop.utils.network import add_network_arguments, select_host_ip
 from geniesim_teleop.utils.ros_nodes import QOS_PROFILE_SENSOR
@@ -44,8 +44,8 @@ class TeleOp(object):
         logger.info(f"Task {self.task_context.task_name}/{self.task_context.sub_task_name}: {self.robot_cfg}")
         self.last_eef_pub = [None, None]
         self.last_on = [False, False]
-        self.controller_clutch = [ControllerPoseClutch(), ControllerPoseClutch()]
-        self.waist_clutch = ControllerPoseClutch()
+        self.controller_clutch = None
+        self.waist_clutch = None
         self.waist_anchor = None
         self.last_eef_control_on = [0.0, 0.0]
         self.ee_pub = [None, None]
@@ -96,7 +96,30 @@ class TeleOp(object):
 
     def setup_device(self):
         if self.device_type == "pico":
-            self.device = PicoDevice(self.host_ip, self.port, self.robot_cfg, self.chassis_control.input_timeout_s)
+            from geniesim_teleop.devices.pico_device import (
+                ControllerPoseClutch,
+                PicoDevice,
+            )
+            self.controller_clutch = [ControllerPoseClutch(), ControllerPoseClutch()]
+            self.waist_clutch = ControllerPoseClutch()
+            self.device = PicoDevice(
+                self.host_ip, self.port, self.robot_cfg, self.chassis_control.input_timeout_s
+            )
+        elif self.device_type == "keyboard":
+            import yaml
+
+            settings = yaml.safe_load(self.task_context.config_path.read_text()) or {}
+            kb = (settings.get("teleop") or {}).get("keyboard") or {}
+            source = kb.get("source", "pynput")
+            self.device = KeyboardDevice(
+                self.host_ip,
+                self.port,
+                self.robot_cfg,
+                self.chassis_control.input_timeout_s,
+                source=source,
+                isaac_port=kb.get("port", 8098),
+            )
+            logger.info(f"Keyboard source: {source}")
         else:
             raise ValueError(f"Unsupported device_type {self.device_type}")
 
@@ -204,6 +227,25 @@ class TeleOp(object):
         waist_on = bool(self.input.get("r_a")) and not self.args.arm_only
         on_r = bool(self.input.get("r_on")) and not waist_on
 
+        # Keyboard mode: device returns absolute target poses directly,
+        # bypassing the clutch-based relative-delta path used by Pico.
+        if self.device_type == "keyboard":
+            self.last_on = [on_l, on_r]
+            if xyzxyzw_l is not None:
+                node = self.ros_utils.sim_ros_node
+                # Publish absolute pose as-is (keyboard already accumulates deltas).
+                pose = node.parse_delta_pose(xyzxyzw_l, "left")
+                if pose is not None:
+                    self.ee_pub[0] = pose
+                    self.last_eef_pub[0] = deepcopy(pose)
+            if xyzxyzw_r is not None:
+                node = self.ros_utils.sim_ros_node
+                pose = node.parse_delta_pose(xyzxyzw_r, "right")
+                if pose is not None:
+                    self.ee_pub[1] = pose
+                    self.last_eef_pub[1] = deepcopy(pose)
+            return
+
         rising_l = not self.last_on[0] and on_l
         rising_r = not self.last_on[1] and on_r
         if rising_l or rising_r:
@@ -251,7 +293,8 @@ class TeleOp(object):
     def parse_waist_control(self):
         active = bool(self.input.get("r_a"))
         if not active:
-            self.waist_clutch.update(None, False)
+            if self.waist_clutch is not None:
+                self.waist_clutch.update(None, False)
             self.waist_anchor = None
             return
         controller_pose = self.input.get("right")
@@ -287,10 +330,12 @@ class TeleOp(object):
 
     def reset_tracking(self):
         self.last_eef_pub = [None, None]
-        for clutch in self.controller_clutch:
-            clutch.update(None, False)
+        if self.controller_clutch is not None:
+            for clutch in self.controller_clutch:
+                clutch.update(None, False)
         self.last_on = [False, False]
-        self.waist_clutch.update(None, False)
+        if self.waist_clutch is not None:
+            self.waist_clutch.update(None, False)
         self.waist_anchor = None
         self.waist_pub = None
         self.ee_pub = [None, None]
