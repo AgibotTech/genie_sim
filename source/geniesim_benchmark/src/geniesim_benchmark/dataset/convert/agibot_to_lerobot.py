@@ -378,6 +378,11 @@ def encode_videos(agibot_dir: Path, output_dir: Path, episode_index: int, fps: f
                 )
 
             if result.returncode != 0:
+                if not is_depth:
+                    raise RuntimeError(
+                        f"Failed to encode {vid_dir} for episode {episode_index} "
+                        f"(ffmpeg exit code {result.returncode}): {result.stderr.strip()[-500:]}"
+                    )
                 print(f"  ERROR encoding {vid_dir}: {result.stderr[-500:]}")
             else:
                 print(f"  Encoded {vid_dir}")
