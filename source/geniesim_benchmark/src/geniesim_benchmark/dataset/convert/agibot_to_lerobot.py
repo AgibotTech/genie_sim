@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -326,7 +327,7 @@ def encode_videos(agibot_dir: Path, output_dir: Path, episode_index: int, fps: f
                         "ffmpeg",
                         "-y",
                         "-framerate",
-                        str(int(fps)),
+                        str(fps),
                         "-i",
                         input_pattern,
                         "-c:v",
@@ -334,7 +335,7 @@ def encode_videos(agibot_dir: Path, output_dir: Path, episode_index: int, fps: f
                         "-pix_fmt",
                         "gray16le",
                         "-r",
-                        str(int(fps)),
+                        str(fps),
                         "-movflags",
                         "+faststart",
                         str(video_path),
@@ -351,8 +352,8 @@ def encode_videos(agibot_dir: Path, output_dir: Path, episode_index: int, fps: f
                         "image2",
                         "-threads",
                         "4",
-                        "-r",
-                        str(int(fps)),
+                        "-framerate",
+                        str(fps),
                         "-i",
                         input_pattern,
                         "-vcodec",
@@ -363,8 +364,6 @@ def encode_videos(agibot_dir: Path, output_dir: Path, episode_index: int, fps: f
                         "8",
                         "-sc_threshold",
                         "0",
-                        "-vf",
-                        f"setpts=N/({int(fps)}*TB)",
                         "-bf",
                         "0",
                         "-crf",
@@ -567,7 +566,7 @@ def _compute_episode_video_stats(agibot_dir: Path) -> dict:
     return stats
 
 
-def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
+def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list, fps: float = 30.0):
     """Generate info.json, tasks.jsonl, episodes.jsonl, episodes_stats.jsonl."""
     import numpy as np
     import pyarrow.parquet as pq
@@ -719,7 +718,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
         "total_videos": total_episodes * 3,
         "total_chunks": total_chunks,
         "chunks_size": 1000,
-        "fps": 30,
+        "fps": int(fps) if float(fps).is_integer() else fps,
         "splits": {"train": f"0:{total_episodes}"},
         "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
         "video_path": "videos/chunk-{episode_chunk:03d}/{video_key}/episode_{episode_index:06d}.mp4",
@@ -728,7 +727,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
                 "dtype": "video",
                 "video_info": {
                     "video.is_depth_map": False,
-                    "video.fps": 30.0,
+                    "video.fps": fps,
                     "video.codec": "hevc",
                     "video.pix_fmt": "yuv420p",
                     "has_audio": False,
@@ -740,7 +739,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
                 "dtype": "video",
                 "video_info": {
                     "video.is_depth_map": False,
-                    "video.fps": 30.0,
+                    "video.fps": fps,
                     "video.codec": "hevc",
                     "video.pix_fmt": "yuv420p",
                     "has_audio": False,
@@ -752,7 +751,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
                 "dtype": "video",
                 "video_info": {
                     "video.is_depth_map": False,
-                    "video.fps": 30.0,
+                    "video.fps": fps,
                     "video.codec": "hevc",
                     "video.pix_fmt": "yuv420p",
                     "has_audio": False,
@@ -963,6 +962,9 @@ def convert_agibot_to_lerobot(
         (``h5py``/``pyarrow``/``numpy``) are missing, or no episode
         directories are found.
     """
+    if not math.isfinite(fps) or fps <= 0:
+        raise RuntimeError(f"FPS must be finite and positive, got {fps}")
+
     # Pre-flight checks (fail fast with friendly messages).
     _require_ffmpeg()
     _require_heavy_deps()
@@ -1003,7 +1005,7 @@ def convert_agibot_to_lerobot(
         episode_info.append(result)
         global_index_start += result["length"]
 
-    generate_meta(output_dir, episode_info, episodes)
+    generate_meta(output_dir, episode_info, episodes, fps=fps)
 
     total_frames = sum(ep["length"] for ep in episode_info)
     print(f"\nConversion complete! {len(episode_info)} episode(s), {total_frames} total frames.")
