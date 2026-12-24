@@ -26,9 +26,10 @@ def merge_camera(root):
 
     global_idx = 0
 
-    for camera_dir in sorted(root.glob("camera_*")):
-        if not camera_dir.is_dir():
-            continue
+    # The extractor writes unpadded chunk numbers. Match the numeric order
+    # used for state and joints, and only consume generated chunk directories.
+    chunks = [p for p in root.glob("camera_*") if p.is_dir() and p.name.removeprefix("camera_").isdecimal()]
+    for camera_dir in sorted(chunks, key=lambda p: int(p.name.removeprefix("camera_"))):
         for seq_dir in sorted(
             camera_dir.iterdir(),
             key=lambda p: int(p.name) if p.name.isdigit() else float("inf"),
