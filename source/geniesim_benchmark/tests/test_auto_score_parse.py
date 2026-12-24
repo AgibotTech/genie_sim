@@ -88,6 +88,13 @@ class AutoScoreParseTests(unittest.TestCase):
         self.assertAlmostEqual(grade(vlm_reply(1, "SCORE: 1/3\nSCORE: 1.0")), 1 / 3)
         self.assertAlmostEqual(grade(vlm_reply(2, "SCORE: 0.7")), 2 / 3)
 
+    def test_all_false_tags_supply_a_zero_count(self):
+        reply = vlm_reply(0, "SCORE: 1.0", counts=False)
+        self.assertEqual(grade(reply), 0.0)
+        self.assertEqual(grade(reply.replace("SCORE:", "TOTAL_COUNT: 3\nSCORE:")), 0.0)
+        # No tags or counts: a standalone score is still authoritative.
+        self.assertEqual(grade("SCORE: 1.0\n"), 1.0)
+
     def test_unreadable_score_falls_back_to_the_counts(self):
         self.assertAlmostEqual(grade(vlm_reply(1, "SCORE: 5")), 1 / 3)
         self.assertAlmostEqual(grade(vlm_reply(1, "SCORE: -1")), 1 / 3)
