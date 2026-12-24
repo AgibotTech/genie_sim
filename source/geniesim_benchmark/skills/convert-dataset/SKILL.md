@@ -95,9 +95,10 @@ geniesim dataset convert agibot-to-lerobot \
 
 When the agibot episode is missing the fisheye / head_back extrinsics
 (common — those cameras aren't on every rig), the converter pulls the
-missing columns from
-`<lerobot-ref-dir>/data/chunk-000/episode_000000.parquet`. Omit
-`--lerobot-ref-dir` to leave those columns empty.
+missing columns from the first observation state in
+`<lerobot-ref-dir>/data/chunk-000/episode_000000.parquet` and repeats those
+values for every frame. Use a reference with compatible, fixed extrinsics.
+Omit `--lerobot-ref-dir` to leave those columns empty.
 
 ### Tune FPS
 
