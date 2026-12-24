@@ -1072,9 +1072,11 @@ class PiEnv(DummyEnv):
         if arm is not None:
             batch.append(([float(v) for v in arm], [self.robot_joint_indices[v] for v in self.cfg["arm_joints"]], True))
         if gripper is not None:
-            batch.append(
-                ([float(v) for v in gripper], [self.robot_joint_indices[v] for v in self.cfg["gripper_joints"]], True)
-            )
+            gripper_names = self.cfg["gripper_joints"]
+            if getattr(self.api_core, "gripper_control_mode", "position") == "force_velocity":
+                self.api_core.apply_gripper_command(gripper, gripper_names)
+            else:
+                batch.append(([float(v) for v in gripper], [self.robot_joint_indices[v] for v in gripper_names], True))
         if waist is not None:
             names = self.cfg["waist_joints"][: len(waist)]
             batch.append(([float(v) for v in waist], [self.robot_joint_indices[v] for v in names], True))
