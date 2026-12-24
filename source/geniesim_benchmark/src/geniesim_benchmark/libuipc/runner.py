@@ -25,6 +25,8 @@ import sys
 import time
 import uuid
 
+from geniesim_benchmark.utils.comm.history import history_frame
+
 from .adapter import (
     InferenceClient,
     build_payload,
@@ -182,7 +184,7 @@ def run_episode(
             request_dir = root / "inference" / f"request_{request_index:06d}"
             result["inference_requests"] += 1
 
-            def metadata(value):
+            def metadata(value, images=None):
                 snapshot = value["snapshot"]
                 keys = (
                     "request_id",
@@ -194,7 +196,8 @@ def run_episode(
                     "sim_time",
                     "captured_wall_time_ns",
                 )
-                images = wire_images(value["images"])
+                if images is None:
+                    images = wire_images(value["images"])
                 return {
                     "snapshot": {key: snapshot[key] for key in keys},
                     "render": {
@@ -250,6 +253,7 @@ def run_episode(
             if stopped():
                 break
             count = min(len(chunk.targets), action_chunk_steps or len(chunk.targets), max_steps - result["steps"])
+            sample_steps = chunk.history.sample_steps(count)
             dispatched = False
 
             def accepted(ack):
@@ -283,10 +287,10 @@ def run_episode(
                 # must never introduce another observe/render request.
                 if stopped():
                     break
-                if interval and (offset + 1) % interval == 0:
+                if offset + 1 in sample_steps:
                     packet = capture(f"history_{result['steps']:06d}")
-                    history.append({"head": wire_images(packet["images"])["head"]})
-                    history_metadata.append(metadata(packet))
+                    history.append(history_frame(wire_images(packet["images"]), chunk.history))
+                    history_metadata.append(metadata(packet, history[-1]))
             if pause_physics_during_inference:
                 client.pause()
             packet = capture(
