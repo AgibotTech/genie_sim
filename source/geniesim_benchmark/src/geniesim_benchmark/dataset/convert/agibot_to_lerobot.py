@@ -81,6 +81,13 @@ STATE_WAIST_POSITION = 75  # 5 dims
 STATE_ROBOT_POSITION = 80  # 3 dims
 STATE_ROBOT_ORIENTATION = 83  # 4 dims
 
+# Reference-only fisheye extrinsics in the 159-dimensional state.
+REFERENCE_EXTRINSIC_SLICES = {
+    "head_left_fisheye": (105, 114, 147, 150),
+    "head_right_fisheye": (114, 123, 150, 153),
+    "head_back_fisheye": (132, 141, 156, 159),
+}
+
 # Action vector: 40 dimensions
 ACTION_LEFT_EFFECTOR = 0  # 1 dim
 ACTION_RIGHT_EFFECTOR = 1  # 1 dim
@@ -188,6 +195,12 @@ def build_state(state_dict: dict, joint_all_dict: dict, extrinsic_data: dict, fr
         state[123:132] = np.array(rotation, dtype=np.float32).flatten()
         state[153:156] = np.array(translation, dtype=np.float32)
 
+    for key, (rs, re, ts, te) in REFERENCE_EXTRINSIC_SLICES.items():
+        if key in extrinsic_data:
+            rotation, translation = _read_extrinsic(extrinsic_data[key][frame_idx])
+            state[rs:re] = np.array(rotation, dtype=np.float32).flatten()
+            state[ts:te] = np.array(translation, dtype=np.float32)
+
     return state
 
 
@@ -272,21 +285,16 @@ def load_lerobot_reference(lerobot_dir: Path):
     return None
 
 
-def fill_extrinsics_from_lerobot(extrinsic_data: dict, template) -> dict:
-    """Fill missing extrinsic fields using lerobot reference data."""
+def fill_extrinsics_from_lerobot(extrinsic_data: dict, template, num_frames: int) -> dict:
+    """Repeat the first reference row for all frames of an episode."""
     if template is None:
         return extrinsic_data
 
-    keys_to_fill = {
-        "head_left_fisheye": (105, 114, 147, 150),
-        "head_right_fisheye": (114, 123, 150, 153),
-        "head_back_fisheye": (132, 141, 156, 159),
-    }
-    for key, (rs, re, ts, te) in keys_to_fill.items():
+    for key, (rs, re, ts, te) in REFERENCE_EXTRINSIC_SLICES.items():
         if key not in extrinsic_data:
             rot = template[rs:re].reshape(3, 3).tolist()
             trans = template[ts:te].tolist()
-            extrinsic_data[key] = [{"rotation": rot, "translation": trans}] * template.shape[0]
+            extrinsic_data[key] = [{"rotation": rot, "translation": trans}] * num_frames
 
     return extrinsic_data
 
@@ -415,7 +423,6 @@ def convert_episode(
     print(f"Converting episode {episode_index}: {agibot_dir}")
 
     extrinsic_data = load_extrinsics(agibot_dir)
-    extrinsic_data = fill_extrinsics_from_lerobot(extrinsic_data, lerobot_template)
 
     h5_path = agibot_dir / "aligned_joints.h5"
     h5_all_path = agibot_dir / "aligned_joints_all.h5"
@@ -425,6 +432,8 @@ def convert_episode(
         [d.name for d in camera_dir.iterdir() if d.is_dir()],
         key=lambda x: int(x),
     )
+
+    extrinsic_data = fill_extrinsics_from_lerobot(extrinsic_data, lerobot_template, len(frame_ids))
 
     with h5py.File(str(h5_path), "r") as f_h5, h5py.File(str(h5_all_path), "r") as f_h5_all:
         joint_pos_all = f_h5_all["state"]["joint"]["position"][:]
@@ -940,8 +949,9 @@ def convert_agibot_to_lerobot(
         Optional reference LeRobot dataset (must contain
         ``data/chunk-000/episode_000000.parquet``). When provided, the
         converter fills missing fisheye / head_back extrinsic columns
-        from the reference. When ``None`` (the default), those
-        columns are left empty.
+        from the first reference state row, reused for every frame. Use
+        a reference with compatible fixed extrinsics. When ``None`` (the
+        default), those columns are left empty.
     fps
         Video frame rate (default ``30.0``).
 
