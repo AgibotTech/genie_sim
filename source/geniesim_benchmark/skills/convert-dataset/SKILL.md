@@ -30,6 +30,9 @@ inputs:
     desc: Video frame rate
     required: false
     default: "30"
+  - name: fallback_task
+    desc: Explicit instruction for episodes without a recorded task name
+    required: false
 outputs:
   - desc: "LeRobot v2.1 dataset at output_dir (data/chunk-NNN/episode_*.parquet, videos/chunk-NNN/observation.images.<key>/episode_*.mp4, meta/info.json + tasks.jsonl + episodes.jsonl + episodes_stats.jsonl)"
 ---
@@ -84,6 +87,29 @@ converter scans for episode subdirectories (each must contain
 `aligned_joints.h5`). Episodes are indexed in sorted order of their
 directory name.
 
+### Preserve task instructions
+
+The converter reads each episode's `data_info.json`: a non-blank
+`english_task_name` takes precedence over `task_name`. Distinct instructions
+get distinct `task_index` values even when they share a task ID or directory
+family. Identical text shares an index.
+
+If neither field is available, the converter writes an empty task string and
+warns rather than inventing an instruction. For legacy recordings whose missing
+instruction is known, explicitly supply it:
+
+```bash
+geniesim dataset convert agibot-to-lerobot \
+  --agibot-dir ./agibot \
+  --output-dir ./lerobot_out \
+  --fallback-task "Pop the popcorn"
+```
+
+The fallback applies only to episodes without recorded task text. Do not use a
+batch-wide fallback unless it is correct for every unlabeled episode. Review
+empty task labels before language-conditioned policy training. Malformed task
+metadata stops conversion before any episode is written.
+
 ### With a reference LeRobot dataset
 
 ```bash
@@ -123,6 +149,7 @@ manifest = convert_agibot_to_lerobot(
     output_dir=Path("./lerobot_out"),
     lerobot_ref_dir=Path("./ref_lerobot"),  # optional
     fps=30.0,
+    fallback_task=None,                           # optional
 )
 print(manifest["total_episodes"], manifest["total_frames"])
 ```
