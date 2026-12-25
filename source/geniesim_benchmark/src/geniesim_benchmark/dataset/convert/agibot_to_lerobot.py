@@ -393,6 +393,33 @@ def detect_episodes(agibot_root: Path) -> list:
     return episodes
 
 
+def load_task_label(agibot_dir: Path, fallback_task: str | None) -> str:
+    """Read the recorded episode instruction, never a directory-derived label."""
+    path = agibot_dir / "data_info.json"
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError(f"Could not read {path}: {exc}") from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(f"Expected a JSON object in {path}")
+        for key in ("english_task_name", "task_name"):
+            value = data.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise RuntimeError(f"Expected a string for {key} in {path}")
+            if value.strip():
+                return value
+    if fallback_task is not None:
+        return fallback_task
+    print(
+        f"WARNING: no task instruction in {path}; writing an empty task. Supply --fallback-task if known.",
+        file=sys.stderr,
+    )
+    return ""
+
+
 # ============================================================
 # Episode conversion
 # ============================================================
@@ -405,6 +432,7 @@ def convert_episode(
     lerobot_template,
     fps: float = 30.0,
     global_index_start: int = 0,
+    task_index: int = 0,
 ) -> dict:
     """Convert a single agibot episode. Returns dict with stats."""
     import h5py
@@ -458,7 +486,7 @@ def convert_episode(
                 list(range(global_index_start, global_index_start + num_frames)),
                 type=pa.int64(),
             ),
-            "task_index": pa.array([0] * num_frames, type=pa.int64()),
+            "task_index": pa.array([task_index] * num_frames, type=pa.int64()),
             "timestamp": pa.array(ideal_timestamps, type=pa.float32()),
         }
     )
@@ -576,17 +604,19 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
     meta_dir.mkdir(parents=True, exist_ok=True)
 
     # tasks.jsonl
-    with (meta_dir / "tasks.jsonl").open("w") as f:
-        f.write(json.dumps({"task_index": 0, "task": "Pop the popcorn"}, ensure_ascii=False) + "\n")
+    tasks = {ep["task_index"]: ep["task"] for ep in episode_info}
+    with (meta_dir / "tasks.jsonl").open("w", encoding="utf-8") as f:
+        for task_index, task in sorted(tasks.items()):
+            f.write(json.dumps({"task_index": task_index, "task": task}, ensure_ascii=False) + "\n")
 
     # episodes.jsonl
-    with (meta_dir / "episodes.jsonl").open("w") as f:
+    with (meta_dir / "episodes.jsonl").open("w", encoding="utf-8") as f:
         for ep in episode_info:
             f.write(
                 json.dumps(
                     {
                         "episode_index": ep["episode_index"],
-                        "tasks": ["Pop the popcorn"],
+                        "tasks": [ep["task"]],
                         "length": ep["length"],
                     },
                     ensure_ascii=False,
@@ -609,6 +639,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
             frame_index_col = np.array([r["frame_index"] for r in rows], dtype=np.int64)
             index_col = np.array([r["index"] for r in rows], dtype=np.int64)
             timestamp_col = np.array([r["timestamp"] for r in rows], dtype=np.float32)
+            task_index_col = np.array([r["task_index"] for r in rows], dtype=np.int64)
 
             video_stats = _compute_episode_video_stats(agibot_dirs[ep_idx])
 
@@ -653,10 +684,10 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
                         "count": [num_frames],
                     },
                     "task_index": {
-                        "min": [0],
-                        "max": [0],
-                        "mean": [0.0],
-                        "std": [0.0],
+                        "min": [int(task_index_col.min())],
+                        "max": [int(task_index_col.max())],
+                        "mean": [float(task_index_col.mean())],
+                        "std": [float(task_index_col.std())],
                         "count": [num_frames],
                     },
                     "timestamp": {
@@ -715,7 +746,7 @@ def generate_meta(output_dir: Path, episode_info: list, agibot_dirs: list):
         "robot_type": "g2a",
         "total_episodes": total_episodes,
         "total_frames": total_frames,
-        "total_tasks": 1,
+        "total_tasks": len(tasks),
         "total_videos": total_episodes * 3,
         "total_chunks": total_chunks,
         "chunks_size": 1000,
@@ -921,6 +952,7 @@ def convert_agibot_to_lerobot(
     output_dir: Path,
     lerobot_ref_dir: Optional[Path] = None,
     fps: float = 30.0,
+    fallback_task: str | None = None,
 ) -> dict:
     """Convert one or more agibot episodes to LeRobot v2.1 format.
 
@@ -944,6 +976,9 @@ def convert_agibot_to_lerobot(
         columns are left empty.
     fps
         Video frame rate (default ``30.0``).
+    fallback_task
+        Instruction for episodes with no recorded task name. If omitted,
+        unlabeled episodes keep an empty task and emit a warning.
 
     Returns
     -------
@@ -961,7 +996,7 @@ def convert_agibot_to_lerobot(
     RuntimeError
         If ffmpeg is not on ``PATH``, or heavy deps
         (``h5py``/``pyarrow``/``numpy``) are missing, or no episode
-        directories are found.
+        directories are found, or task metadata is malformed.
     """
     # Pre-flight checks (fail fast with friendly messages).
     _require_ffmpeg()
@@ -985,13 +1020,23 @@ def convert_agibot_to_lerobot(
             f"No episode directories found in {agibot_dir}. " "Each episode dir must contain aligned_joints.h5."
         )
 
+    if fallback_task is not None and (not isinstance(fallback_task, str) or not fallback_task.strip()):
+        raise RuntimeError("--fallback-task must be a non-empty string")
+    # Resolve every label before writing output; identical instructions share
+    # an index even if they come from different episodes.
+    task_to_index: dict[str, int] = {}
+    episode_tasks = []
+    for ep_dir in episodes:
+        task = load_task_label(ep_dir, fallback_task)
+        episode_tasks.append((task, task_to_index.setdefault(task, len(task_to_index))))
+
     print(f"Found {len(episodes)} episode(s) to convert:")
     for ep in episodes:
         print(f"  - {ep}")
 
     episode_info = []
     global_index_start = 0
-    for i, ep_dir in enumerate(episodes):
+    for i, (ep_dir, (task, task_index)) in enumerate(zip(episodes, episode_tasks)):
         result = convert_episode(
             ep_dir,
             output_dir,
@@ -999,8 +1044,9 @@ def convert_agibot_to_lerobot(
             lerobot_template,
             fps=fps,
             global_index_start=global_index_start,
+            task_index=task_index,
         )
-        episode_info.append(result)
+        episode_info.append({**result, "task": task, "task_index": task_index})
         global_index_start += result["length"]
 
     generate_meta(output_dir, episode_info, episodes)
@@ -1009,7 +1055,7 @@ def convert_agibot_to_lerobot(
     print(f"\nConversion complete! {len(episode_info)} episode(s), {total_frames} total frames.")
 
     return {
-        "episodes": episode_info,
+        "episodes": [{"episode_index": ep["episode_index"], "length": ep["length"]} for ep in episode_info],
         "total_episodes": len(episode_info),
         "total_frames": total_frames,
         "output_dir": str(output_dir),
@@ -1061,6 +1107,12 @@ def convert_cli(argv: list) -> int:
         default=30.0,
         help="Video FPS (default 30.0)",
     )
+    parser.add_argument(
+        "--fallback-task",
+        type=str,
+        default=None,
+        help="Instruction for episodes without a recorded task name; otherwise leave them empty with a warning.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -1069,6 +1121,7 @@ def convert_cli(argv: list) -> int:
             output_dir=args.output_dir,
             lerobot_ref_dir=args.lerobot_ref_dir,
             fps=args.fps,
+            fallback_task=args.fallback_task,
         )
     except RuntimeError as exc:
         print(f"❌ {exc}", file=sys.stderr)
