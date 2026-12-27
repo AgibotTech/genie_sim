@@ -255,18 +255,36 @@ MARKER = Path("post_proc/teleop_export.json")
 INPUTS = ("metadata.yaml", "state.json", "aligned_joints_all.h5", "recording_info.json")
 
 
-def _fingerprint(record):
-    return {name: [p.stat().st_size, p.stat().st_mtime_ns] for name in INPUTS if (p := record / name).is_file()}
+def _video_aliases(record):
+    for video in (record / "observations/videos").glob("*.mp4"):
+        name = canonical_camera_name(video.stem) + video.suffix
+        if name != video.name:
+            yield video, name
+
+
+def _fingerprint(record, output):
+    paths = [record / name for name in INPUTS]
+    if record == output:
+        # In-place exports generate canonical aliases. Only the originals are inputs.
+        paths.extend(video for video, _ in _video_aliases(record))
+    else:
+        paths.extend((record / "observations").rglob("*"))
+    inputs = {}
+    for path in paths:
+        if path.is_file():
+            stat = path.stat()
+            inputs[path.relative_to(record).as_posix()] = [stat.st_size, stat.st_mtime_ns]
+    return inputs
 
 
 def export_complete(record, output=None):
-    record = Path(record)
-    output = Path(output) if output else record
+    record = Path(record).resolve()
+    output = Path(output).resolve() if output else record
     try:
         marker = json.loads((output / MARKER).read_text())
         return (
             marker["revision"] == FORMAT_REVISION
-            and marker["inputs"] == _fingerprint(record)
+            and marker["inputs"] == _fingerprint(record, output)
             and bool(marker["files"])
             and all((output / name).is_file() for name in marker["files"])
         )
@@ -504,7 +522,7 @@ class SimDataConverter:
         record, output = Path(self._record_path).resolve(), Path(self._output_path).resolve()
         info_path = record / "recording_info.json"
         info = json.loads(info_path.read_text()) if info_path.is_file() else {}
-        inputs = _fingerprint(record)
+        inputs = _fingerprint(record, output)
         record_size = get_directory_size(record)
         original = self._record_path, self._output_path, self._state, self.config
         with tempfile.TemporaryDirectory(prefix=".teleop-export-", dir=output) as work:
@@ -570,14 +588,11 @@ class SimDataConverter:
                 shutil.copytree(record / "observations", generated / "observations")
             # Legacy Wuji head video names used the USD basename. Preserve the
             # source and publish a canonical alias beside the other final videos.
-            video_dir = record / "observations/videos"
-            for video in video_dir.glob("*.mp4"):
-                name = canonical_camera_name(video.stem) + video.suffix
-                if name != video.name:
-                    target = generated / "observations/videos" / name
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(video, target)
-            if _fingerprint(record) != inputs:
+            for video, name in _video_aliases(record):
+                target = generated / "observations/videos" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(video, target)
+            if _fingerprint(record, output) != inputs:
                 raise RuntimeError("Recording changed during conversion; retry after recording finishes")
             files = sorted(str(p.relative_to(generated)) for p in generated.rglob("*") if p.is_file())
             (output / MARKER).unlink(missing_ok=True)
