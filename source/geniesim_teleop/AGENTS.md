@@ -413,8 +413,11 @@ teleop:
 With `source: isaac`, `geniesim_benchmark/app/keyboard_forward.py` (started by
 `app.py`, GUI runs only) captures the teleop keys while the Isaac window is
 focused, consumes them before Kit hotkeys, and streams the held-key set to
-`KeyboardDevice`. F2 toggles capture. Focus loss or 0.5 s without a frame
-releases every key. Ready-made configs: `teleop_keyboard_open_door.yaml`,
+`KeyboardDevice`. Click the Isaac window first: it only receives keys while
+it has keyboard focus, and its "Keyboard teleop" panel says when it does not.
+F2 toggles capture. Focus loss or 0.5 s without a frame releases every key.
+X11 autorepeat release/press pairs are merged, so held keys stay held and
+toggle keys (G/H) fire once per press. Ready-made configs: `teleop_keyboard_open_door.yaml`,
 `teleop_keyboard_phone_packaging.yaml` in `geniesim_benchmark/config/`.
 
 ```bash

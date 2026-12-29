@@ -16,6 +16,13 @@ match the pynput names the device already uses (``w``, ``space``,
 heartbeat at ~20 Hz; the device releases everything when heartbeats stop.
 
 F2 toggles capture so the Isaac UI can be used normally.
+
+Keys only reach Isaac while its window has keyboard focus; the status window
+says so while it does not. Some X11 setups report a held key as repeated
+release/press pairs instead of KEY_REPEAT events. A release therefore only
+takes effect once no press of the same key follows within RELEASE_GRACE_S
+(and at least two app updates), so held keys stay held and toggle keys such
+as G do not re-fire.
 """
 
 import json
@@ -30,6 +37,9 @@ import omni.kit.app
 DEFAULT_PORT = 8098
 HEARTBEAT_S = 0.05
 TOGGLE_KEY = "F2"
+# Autorepeat release/press pairs arrive together; a real release outlasts this.
+RELEASE_GRACE_S = 0.08
+RELEASE_GRACE_UPDATES = 2
 
 # carb KeyboardInput name -> device key name. Only these are captured.
 _LETTERS = "WASDQERFUJIKOPGHBC"
@@ -51,6 +61,10 @@ class KeyboardForwarder:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._sock.setblocking(False)
         self._pressed = set()
+        # key -> (monotonic time, update count) of a release not yet applied
+        self._pending_release = {}
+        self._updates = 0
+        self._focused = None
         self._active = True
         self._seq = 0
         self._last_send = 0.0
@@ -95,6 +109,7 @@ class KeyboardForwarder:
             if etype == carb.input.KeyboardEventType.KEY_PRESS:
                 self._active = not self._active
                 self._pressed.clear()
+                self._pending_release.clear()
                 self._send(force=True)
                 self._refresh_window()
             return False
@@ -102,21 +117,42 @@ class KeyboardForwarder:
         if key is None or not self._active:
             return True
         if etype == carb.input.KeyboardEventType.KEY_PRESS:
+            if self._pending_release.pop(key, None) is not None:
+                return False  # autorepeat release/press pair: the key is still held
             if key not in self._pressed:
                 self._pressed.add(key)
                 self._send(force=True)
         elif etype == carb.input.KeyboardEventType.KEY_RELEASE:
             if key in self._pressed:
-                self._pressed.discard(key)
-                self._send(force=True)
+                self._pending_release[key] = (time.monotonic(), self._updates)
         return False
 
     def _on_update(self, _event):
+        self._updates += 1
+        focused = bool(self._app_window.is_focused())
+        if focused != self._focused:
+            self._focused = focused
+            self._refresh_window()
         # Release everything when the window loses focus (no release events arrive then).
-        if self._pressed and not self._app_window.is_focused():
+        if not focused and (self._pressed or self._pending_release):
             self._pressed.clear()
+            self._pending_release.clear()
             self._send(force=True)
+        self._apply_releases()
         self._send(force=False)
+
+    def _apply_releases(self):
+        now = time.monotonic()
+        expired = [
+            key
+            for key, (stamp, update) in self._pending_release.items()
+            if now - stamp >= RELEASE_GRACE_S and self._updates - update >= RELEASE_GRACE_UPDATES
+        ]
+        for key in expired:
+            del self._pending_release[key]
+            self._pressed.discard(key)
+        if expired:
+            self._send(force=True)
 
     # -- output ------------------------------------------------------------
 
@@ -150,14 +186,17 @@ class KeyboardForwarder:
     def _refresh_window(self):
         if self._status_label is None:
             return
-        if self._active:
-            self._status_label.text = "Keys: captured while this Isaac window is focused (F2 to pause)"
-        else:
+        if not self._active:
             self._status_label.text = "Keys: PAUSED - Isaac shortcuts work normally (F2 to resume)"
+        elif self._focused is False:
+            self._status_label.text = "Keys: click this Isaac Sim window to drive (it has no keyboard focus)"
+        else:
+            self._status_label.text = "Keys: captured while this Isaac window is focused (F2 to pause)"
         self._keys_label.text = "Held: " + (", ".join(sorted(self._pressed)) or "-")
 
     def shutdown(self):
         self._pressed.clear()
+        self._pending_release.clear()
         try:
             self._send(force=True)
         except Exception:
