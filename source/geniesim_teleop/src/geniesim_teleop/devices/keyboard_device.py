@@ -200,15 +200,21 @@ class KeyboardDevice(TeleopDevice):
     def _isaac_loop(self):
         while self._running:
             try:
-                data, _ = self._isaac_sock.recvfrom(4096)
+                data, sender = self._isaac_sock.recvfrom(4096)
             except socket.timeout:
                 continue
             except OSError:
                 break
             try:
-                keys = {str(k) for k in json.loads(data.decode())["keys"]}
+                message = json.loads(data.decode())
+                keys = {str(k) for k in message["keys"]}
             except (ValueError, KeyError, TypeError):
                 continue
+            try:
+                # Tell the Isaac forwarder teleop is live, so its panel can say "drive now".
+                self._isaac_sock.sendto(json.dumps({"ack": message.get("seq")}).encode(), sender)
+            except OSError:
+                pass
             with self._lock:
                 for name in keys - self._pressed:
                     self._handle_edge(name)

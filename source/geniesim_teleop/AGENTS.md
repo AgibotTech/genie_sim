@@ -408,13 +408,18 @@ teleop:
   keyboard:
     source: isaac   # default pynput: reads keys from the whole X desktop
     port: 8098      # loopback UDP, Isaac -> teleop
+    focus_on_load: true   # focus the Isaac window once the scene plays
 ```
 
 With `source: isaac`, `geniesim_benchmark/app/keyboard_forward.py` (started by
 `app.py`, GUI runs only) captures the teleop keys while the Isaac window is
 focused, consumes them before Kit hotkeys, and streams the held-key set to
-`KeyboardDevice`. Click the Isaac window first: it only receives keys while
-it has keyboard focus, and its "Keyboard teleop" panel says when it does not.
+`KeyboardDevice`. When the timeline starts playing, the forwarder focuses the
+Isaac window itself (retries at 1 s and 3 s); if the desktop refuses, click the
+window. `KeyboardDevice` acknowledges every frame, so the "Keyboard teleop"
+panel and the log only say "drive now" once the teleop loop is listening:
+`Loading environment...` -> `waiting for the teleop loop` -> `READY: drive now`.
+It also says when the window has lost keyboard focus.
 F2 toggles capture. Focus loss or 0.5 s without a frame releases every key.
 X11 autorepeat release/press pairs are merged, so held keys stay held and
 toggle keys (G/H) fire once per press. Ready-made configs: `teleop_keyboard_open_door.yaml`,

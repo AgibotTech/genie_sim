@@ -202,7 +202,11 @@ def main():
         try:
             from geniesim_benchmark.app.keyboard_forward import DEFAULT_PORT, KeyboardForwarder
 
-            keyboard_forwarder = KeyboardForwarder(port=int(ps.get("teleop.keyboard.port") or DEFAULT_PORT))
+            focus_on_load = ps.get("teleop.keyboard.focus_on_load")
+            keyboard_forwarder = KeyboardForwarder(
+                port=int(ps.get("teleop.keyboard.port") or DEFAULT_PORT),
+                focus_on_load=True if focus_on_load is None else bool(focus_on_load),
+            )
         except Exception as error:
             print(f"Keyboard teleop forwarding disabled: {type(error).__name__}: {error}", flush=True)
 
