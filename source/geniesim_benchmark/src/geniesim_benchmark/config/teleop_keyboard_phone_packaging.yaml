@@ -1,0 +1,39 @@
+_const:
+  _enable_ros: &enable_ros true
+
+app:
+  physics_step: 120
+  rendering_step: 60
+  enable_curobo: false
+  reset_fallen: false
+  enable_ros: *enable_ros
+  record_img: true
+  record_video: true
+  render_mode: "RaytracedLighting"
+  disable_physics: false
+  data_convert: false
+  enable_gpu_dynamics: false
+  enable_rate_limit: false
+  enable_playback: true
+  enable_pub_depth_camera: true
+benchmark:
+  # Override config.yaml's inference model so this launches DummyEnv/DemoPolicy.
+  model_arc: "pi"
+  interactive: true
+  record: false
+  num_episode: 1
+  policy_class: "DemoPolicy"
+  env_class: "DummyEnv"
+  task_name: "phone_packaging_g2_crsb90d"
+  sub_task_name: "phone_packaging"
+  output_dir: "output"
+  fps: 30
+  enable_ros: *enable_ros
+layout:
+  seed: 0
+teleop:
+  keyboard:
+    # Keyboard teleop reads keys from the Isaac Sim window (app/keyboard_forward.py)
+    # instead of the whole desktop. Use "pynput" for desktop-wide capture.
+    source: isaac
+    port: 8098

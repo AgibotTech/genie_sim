@@ -61,7 +61,7 @@ Anything not consumed by the verb is forwarded verbatim to
 | `--port=N` | VR server port (default `8080`) |
 | `--config=F` | Task YAML (default benchmark `config/teleop.yaml`); resolves robot from `eval_tasks/<task_name>.json` |
 | `--robot_cfg=F` | Optional assertion; must match the task's `robot.robot_cfg` |
-| `--device_type=T` | Teleop device (default `pico`) |
+| `--device_type=T` | Teleop device: `pico` (default) or `keyboard` |
 | `--arm_only` | Publish only arm targets; leave hand and whole-body joints to external controllers |
 
 ### Interpreter selection
@@ -80,7 +80,7 @@ src/geniesim_teleop/
   start_chassis.py    # original ROS servo with teleop-local overrides
   wuji/               # isolated launcher, arm-only Pico, hand/arm merger, standalone hand bridge, SDK adapter, model generation
   utils/              # logger, ros_utils, ros_nodes, vr_server, name/transform utils
-  devices/            # teleop_device (base), pico_device (Pico VR driver)
+  devices/            # teleop_device (base), pico_device (Pico VR driver), keyboard_device (keyboard: pynput or Isaac window)
   config/             # robot_interface.py — robot descriptors (G2)
   data_recording/     # rosbag → HDF5 pipeline (extract_ros_bag, process_data, sim_data_converter)
   app/                # prebuilt motion-control runtime (binaries, robot cfg, vendored msgs) — shipped as package-data
@@ -343,6 +343,7 @@ fails the session; it must not mark the recording complete.
 | `GENIESIM_TELEOP_SIM_PY` | Prepared ordinary simulator interpreter, default `python3.12`. |
 | `GENIESIM_TELEOP_INTERFACE` | Default for `--interface`; also forwarded by `autoteleop.sh` during network preflight. |
 | `GENIESIM_TELEOP_HOST_IP` | Default for `--host_ip`; also supported by `autoteleop.sh`. Set only one network selector. |
+| `GENIESIM_TELEOP_DEVICE` | `autoteleop.sh` only: forwarded as `--device_type` to `geniesim_teleop.teleop`; unset keeps the default `pico`. |
 | `GENIESIM_WUJI_CONTAINER` | Wuji launcher container, default `geniesim4`; independent of collection's selection. |
 | `GENIESIM_WUJI_WORKSPACE` | Wuji container checkout path, default `/workspace`. |
 | `GENIESIM_WUJI_SIM_PY` | Prepared Wuji simulator interpreter, default `python3.12`. ROS/SDK children use system Python. |
@@ -396,6 +397,38 @@ stream contract.
 
 ```bash
 geniesim teleop run --device_type=pico --port=8080
+```
+
+### Keyboard teleop from the Isaac Sim window
+
+Add this to the task YAML passed to both the sim and the teleop loop:
+
+```yaml
+teleop:
+  keyboard:
+    source: isaac   # default pynput: reads keys from the whole X desktop
+    port: 8098      # loopback UDP, Isaac -> teleop
+    focus_on_load: true   # focus the Isaac window once the scene plays
+```
+
+With `source: isaac`, `geniesim_benchmark/app/keyboard_forward.py` (started by
+`app.py`, GUI runs only) captures the teleop keys while the Isaac window is
+focused, consumes them before Kit hotkeys, and streams the held-key set to
+`KeyboardDevice`. When the timeline starts playing, the forwarder focuses the
+Isaac window itself (retries at 1 s and 3 s); if the desktop refuses, click the
+window. `KeyboardDevice` acknowledges every frame, so the "Keyboard teleop"
+panel and the log only say "drive now" once the teleop loop is listening:
+`Loading environment...` -> `waiting for the teleop loop` -> `READY: drive now`.
+It also says when the window has lost keyboard focus.
+F2 toggles capture. Focus loss or 0.5 s without a frame releases every key.
+X11 autorepeat release/press pairs are merged, so held keys stay held and
+toggle keys (G/H) fire once per press. Ready-made configs: `teleop_keyboard_open_door.yaml`,
+`teleop_keyboard_phone_packaging.yaml` in `geniesim_benchmark/config/`.
+
+```bash
+GENIESIM_TELEOP_DEVICE=keyboard \
+GENIESIM_TELEOP_CONFIG=/workspace/source/geniesim_benchmark/src/geniesim_benchmark/config/teleop_keyboard_open_door.yaml \
+  ./source/geniesim_teleop/scripts/autoteleop.sh
 ```
 
 ### Launch the in-process bridge
