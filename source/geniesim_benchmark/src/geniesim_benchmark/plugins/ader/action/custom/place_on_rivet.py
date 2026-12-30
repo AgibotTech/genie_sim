@@ -96,6 +96,12 @@ class PlaceOnRivet(EvaluateAction):
         self._prev_wp_pos = None
         self._prev_wp_sim_time = None
 
+    @property
+    def remaining_stability_checks(self):
+        if not self.is_running() or not self._still_counter:
+            return 0
+        return self.still_steps - self._still_counter
+
     def update(self, delta_time: float) -> float:
         if self._done_flag:
             return super().update(delta_time)

@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 import yaml
 
-from geniesim_benchmark.libuipc import scoring, streaming
+from geniesim_benchmark.libuipc import runner, scoring, streaming
 
 physical = pytest.importorskip("genie_sim_engine_libuipc.physical_state_recording")
 PhysicalStateArchiveFollower = physical.PhysicalStateArchiveFollower
@@ -67,6 +67,29 @@ def make_episode(directory, count):
         recorder.record(state, tick=tick, sim_time=tick * 0.01, dt=0.01 if tick else 0.0, initial=tick == 0)
     recorder.close()
     return directory
+
+
+def test_archive_verification_honors_scoring_timeout(tmp_path, monkeypatch):
+    episode = make_episode(tmp_path / "episode", 26)
+    now = 0.0
+    iter_frames = PhysicalStateArchiveFollower.iter_frames
+
+    def slow_frames(self):
+        nonlocal now
+        now += 31.0
+        yield from iter_frames(self)
+
+    monkeypatch.setattr(physical, "time", SimpleNamespace(monotonic=lambda: now))
+    monkeypatch.setattr(PhysicalStateArchiveFollower, "iter_frames", slow_frames)
+
+    with pytest.raises(TimeoutError):
+        runner.verify_physical_archive(episode, timeout_s=31.0)
+    receipt = episode / "recording_verified.json"
+    assert not receipt.exists()
+
+    verification = runner.verify_physical_archive(episode, timeout_s=60.0)
+    assert verification["physical_frames"] == 26
+    assert json.loads(receipt.read_text()) == verification
 
 
 @pytest.mark.parametrize("follow", [False, True])

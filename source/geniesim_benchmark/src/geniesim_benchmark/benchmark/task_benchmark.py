@@ -685,52 +685,31 @@ class TaskBenchmark(object):
         inference_due = getattr(policy, "inference_due", None)
         return inference_due is None or inference_due()
 
-    @staticmethod
-    def _hang_validation_steps(env, policy):
-        termination = policy.server_episode_termination
-        exhausted = {
-            stage["stage"]
-            for stage in termination.get("stage_budget") or ()
-            if isinstance(stage, dict)
-            and stage.get("reason") == "stage_budget_exhausted"
-            and type(stage.get("stage")) is int
-        }
-        if not exhausted:
-            return
-        hang = next(
-            (
-                item["acion_obj"]
-                for item in env.task.task_progress
-                if item["class_name"] == "Hang" and item["acion_obj"].is_running()
-            ),
-            None,
-        )
-        if hang is None:
-            return
-        env.task.step(env)
-        env.action_update()
-        budgets = (
-            item["acion_obj"].progress_info["POLICY_BUDGET"]
-            for item in env.task.task_progress
-            if item["class_name"] == "PolicyDispatchBudget" and item["acion_obj"].is_running()
-        )
-        if not any(budget["step"] in exhausted and budget["count"] >= budget["baseline"] for budget in budgets):
-            return
-        checks = hang.remaining_stability_checks
-        last_step = (env.current_step // 30 + checks) * 30
-        while not env.has_done and hang.remaining_stability_checks and env.current_step < last_step:
-            yield {}
+    def _run_terminal_validation(self):
+        """Keep the last drive targets without asking the policy for more actions."""
+        env = self.env
+        window = env.terminal_validation
+        if not env.has_done:
+            env.set_infer_status(False)
+            env.settle_due = False
+            while window.pending(env):
+                if not self.data_courier.loop_ok():
+                    raise InterruptedError("Terminal validation interrupted")
+                env.step({})
+                self.data_courier.sleep()
+            env.has_done = True
+        return window
 
     def _finalize_no_action_episode(self, env, policy, evaluation, terminal_step=None):
         """Score the last executed state without issuing or counting another action."""
         termination = getattr(policy, "server_episode_termination", None)
         if termination is None:
             return False
-        # Use the existing checker tree at the current step, including progress
-        # since its last periodic update. Do not advance physics/action budgets,
-        # cancel unfinished checkpoints, or infer success from the server flag.
-        env.task.step(env)
-        env.action_update()
+        # A validation pass already sampled the terminal state. Do not grant
+        # another off-grid sample when sealing its result.
+        if terminal_step is None:
+            env.task.step(env)
+            env.action_update()
         evaluation.update_policy_statistics(policy)
         evaluation.update_progress(env.task.task_progress)
         evaluation.result["termination"] = {
@@ -844,14 +823,9 @@ class TaskBenchmark(object):
                 single_te.update_policy_statistics(self.policy)
                 self.env.policy_dispatch_count = getattr(self.policy, "policy_dispatch_count", None)
                 if not self.args.interactive and getattr(self.policy, "server_episode_termination", None) is not None:
-                    terminal_step = self.env.current_step
-                    for hold in self._hang_validation_steps(self.env, self.policy):
-                        if not self.data_courier.loop_ok():
-                            raise InterruptedError("Hang validation interrupted")
-                        self.env.set_infer_status(False)
-                        self.env.step(hold)
-                        self.data_courier.sleep()
-                    self._finalize_no_action_episode(self.env, self.policy, single_te, terminal_step)
+                    self.env.finish_on_current_frame(self.policy.server_episode_termination)
+                    window = self._run_terminal_validation()
+                    self._finalize_no_action_episode(self.env, self.policy, single_te, window.start)
                     break
                 for callback in step_callbacks:  # during task
                     callback(self.env, action)
@@ -880,8 +854,13 @@ class TaskBenchmark(object):
                     _drop_render()
 
                 final_action = self._is_final_action(self.policy)
+                validated = False
                 if final_action and not self.args.interactive:
                     observaion, done, need_update, task_progress = self.env.step(action, final_action=True)
+                    window = self._run_terminal_validation()
+                    validated = self.env.current_step > window.start
+                    window.record(self.env, single_te)
+                    done = self.env.has_done
                 else:
                     observaion, done, need_update, task_progress = self.env.step(action)
                     done = done or final_action
@@ -903,7 +882,9 @@ class TaskBenchmark(object):
                         try:
                             # In preview the main-loop act() already saved the
                             # frame; skip the extra act() so each layout = 1 image.
-                            if not self.args.preview:
+                            # A policy that already ended before validation
+                            # must not be called again with a stale observation.
+                            if not self.args.preview and not validated:
                                 self.policy.act(
                                     observaion,
                                     task_instruction=single_instruction[0],
@@ -1150,7 +1131,6 @@ class TaskBenchmark(object):
 
         unfinished = [True] * n_envs
         validation = [None] * n_envs
-        terminal_steps = [None] * n_envs
         finish_times = [None] * n_envs
 
         while not vec_env.all_done():
@@ -1193,15 +1173,15 @@ class TaskBenchmark(object):
             for i, evaluation in enumerate(te_list):
                 if unfinished[i]:
                     env, policy = vec_env.get_env(i), vec_policy.get_policy(i)
-                    evaluation.update_policy_statistics(policy)
-                    env.policy_dispatch_count = getattr(policy, "policy_dispatch_count", None)
-                    if getattr(policy, "server_episode_termination", None) is not None:
-                        if validation[i] is None:
-                            terminal_steps[i] = env.current_step
-                            validation[i] = self._hang_validation_steps(env, policy)
-                        actions[i] = next(validation[i], None)
-                        if actions[i] is None:
-                            self._finalize_no_action_episode(env, policy, evaluation, terminal_steps[i])
+                    if validation[i] is None:
+                        evaluation.update_policy_statistics(policy)
+                        env.policy_dispatch_count = getattr(policy, "policy_dispatch_count", None)
+                        termination = getattr(policy, "server_episode_termination", None)
+                        if termination is not None:
+                            env.finish_on_current_frame(termination)
+                            validation[i] = env.terminal_validation
+                    if validation[i] is not None:
+                        actions[i] = None if env.has_done else {}
 
             need_infer = [due and wait is None for due, wait in zip(vec_policy.need_infer_list(), validation)]
             vec_env.set_infer_status(need_infer)
@@ -1212,6 +1192,14 @@ class TaskBenchmark(object):
                 for i, action in enumerate(actions)
             ]
             obs_list, dones, need_updates, task_progresses = vec_env.step(actions, final_actions=final_actions)
+            for i, enabled in enumerate(unfinished):
+                if not enabled:
+                    continue
+                env = vec_env.get_env(i)
+                if final_actions[i]:
+                    validation[i] = env.terminal_validation
+                if validation[i] is not None:
+                    dones[i] = env.has_done = not validation[i].pending(env)
             vec_policy.update_task_status_batch(dones, task_progresses)
 
             for i in range(n_envs):
@@ -1223,15 +1211,19 @@ class TaskBenchmark(object):
                 if need_updates[i]:
                     te_list[i].update_progress(task_progresses[i])
                 if dones[i]:
-                    if validation[i] is not None and actions[i] is not None:
-                        self._finalize_no_action_episode(env, vec_policy.get_policy(i), te_list[i], terminal_steps[i])
-                    te_list[i].update_progress(task_progresses[i])
+                    policy = vec_policy.get_policy(i)
+                    if getattr(policy, "server_episode_termination", None) is not None:
+                        self._finalize_no_action_episode(env, policy, te_list[i], validation[i].start)
+                    else:
+                        if validation[i] is not None:
+                            validation[i].record(env, te_list[i])
+                        te_list[i].update_progress(task_progresses[i])
+                        te_list[i].summarize_scores()
+                        te_list[i].episode_finished = True
+                        te_list[i].terminal_result = copy.deepcopy(te_list[i].result)
                     unfinished[i] = False
                     finish_times[i] = time.time()
                     env.current_step = 0
-                    te_list[i].summarize_scores()
-                    te_list[i].episode_finished = True
-                    te_list[i].terminal_result = copy.deepcopy(te_list[i].result)
                     if env.exist_eval_action():
                         self.api_core.run_on_render_loop(env.cancel_action, "eval")
                     vec_policy.reset_policy(i)

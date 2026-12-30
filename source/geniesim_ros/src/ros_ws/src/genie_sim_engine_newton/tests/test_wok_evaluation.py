@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 SOURCE = Path(__file__).resolve().parents[1] / "genie_sim_engine_newton/engine/newton/wok_evaluation.py"
-spec = spec_from_file_location("tested_wok_evaluation", SOURCE)
+spec = spec_from_file_location("tested_wok_evaluation", SOURCE, submodule_search_locations=[str(SOURCE.parent)])
 evaluation = module_from_spec(spec)
 sys.modules[spec.name] = evaluation
 spec.loader.exec_module(evaluation)
@@ -480,6 +480,58 @@ def sampler_sim(*, prefix=7):
     poses = np.array([[i, i + 0.1, i + 0.2, 0, 0, 0, 1] for i in range(4)])
     state = SimpleNamespace(body_q=Array(poses), particle_q=Array(np.arange(model.particle_count * 3).reshape(-1, 3)))
     return SimpleNamespace(_model=model, _scene_plugin=plugin, _state_0=state, _sim_time_acc=2.5, _reset_epoch=3)
+
+
+@pytest.mark.parametrize(
+    "contacts, expected",
+    [
+        (("l", "l", "l"), 2),
+        (("r", "r", "r"), 2),
+        (("lr", "lr", "lr"), 2),
+        (("r", "lr", "l"), 2),
+        (("r", "", "l"), 0),
+        (("arm", "arm", "arm"), 0),
+        (("support", "support", "support"), 0),
+    ],
+)
+def test_wok_scoring_accepts_either_hand_and_requires_continuous_unsupported_lift(contacts, expected):
+    sim = sampler_sim()
+    sim._model.body_label[:3] = ["/genie/arm_l_link7", "/genie/hand_l_index_link1", "/genie/hand_r_index_link1"]
+    # Geoms 0..4 are the wok, left finger, right finger, forearm and static support.
+    view = SimpleNamespace(world_count=1, body_label=sim._model.body_label, shape_body=Array([3, 1, 2, 0, -1]))
+    data = SimpleNamespace(
+        nacon=Array([0]),
+        contact=SimpleNamespace(
+            geom=Array([]), efc_address=Array([]), worldid=Array([0, 0]), dist=Array([-0.001, -0.001])
+        ),
+    )
+    solver = SimpleNamespace(model=view, mjc_geom_to_newton_shape=Array([[0, 1, 2, 3, 4]]), mjw_data=data)
+    sim._adapter = SimpleNamespace(_solver=solver)
+    sampler = evaluation.WokEvaluationSampler(sim)
+    scorer = evaluation.WokEvaluator(sampler.geometry)
+    pairs = {
+        "": [],
+        "l": [(0, 1)],
+        "r": [(2, 0)],
+        "lr": [(0, 1), (2, 0)],
+        "arm": [(0, 3)],
+        "support": [(0, 1), (4, 0)],
+    }
+    for tick, kind in enumerate(("", *contacts, "")):
+        count = len(pairs[kind])
+        data.nacon = Array([count])
+        data.contact.geom = Array(pairs[kind])
+        data.contact.efc_address = Array(np.arange(count).reshape(-1, 1))
+        sim._sim_time_acc = tick * 0.25
+        rim = LIFTED if tick else REST
+        sim._state_0.body_q.values[3, :3] = [0, 0, rim]
+        particles = np.zeros((sim._model.particle_count, 3))
+        particles[:, 2] = rim - 0.04
+        if tick == 4:
+            particles[:, 2] = rim + 0.13
+        sim._state_0.particle_q = Array(particles)
+        result = scorer.update(sampler.sample(), dt=0.25)
+    assert result["score"] == expected
 
 
 def test_sampler_uses_actual_shape_geometry_capsule_axis_and_table_box_top():

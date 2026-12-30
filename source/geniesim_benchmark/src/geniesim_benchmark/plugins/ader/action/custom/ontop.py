@@ -27,8 +27,17 @@ class Ontop(EvaluateAction):
         # ratio structurally unreachable regardless of placement quality.
         self.area_denom = area_denom
         self.threshold = threshold
+        # Only a tray delivery waits for a snapshot from ChassisAtTarget.
+        self.delivery_snapshot = None
 
     def update(self, delta_time: float) -> float:
+        if self.delivery_snapshot is not None:
+            if self.delivery_snapshot and "DELIVERY" not in self.progress_info:
+                self._done_flag = self.delivery_snapshot["pass"]
+                self.progress_info["DELIVERY"] = self.delivery_snapshot
+                logger.info(f"[Ontop] {self.active_obj} at tray delivery: {self.delivery_snapshot}")
+            return super().update(delta_time)
+
         # Get the AABB bounding box of two objects
         aa_A, bb_A = self.get_obj_aabb_new(self.active_obj)
         aa_B, bb_B = self.get_obj_aabb_new(self.passive_obj)

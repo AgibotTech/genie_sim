@@ -510,10 +510,10 @@ def discard_physical_state(episode_dir):
     """
 
 
-def verify_physical_archive(episode_dir):
+def verify_physical_archive(episode_dir, *, timeout_s):
     from genie_sim_engine_libuipc.physical_state_recording import PhysicalStateArchiveFollower
 
-    follower = PhysicalStateArchiveFollower(Path(episode_dir) / "physical_state", timeout_s=30.0).initialize()
+    follower = PhysicalStateArchiveFollower(Path(episode_dir) / "physical_state", timeout_s=timeout_s).initialize()
     for _ in follower.iter_frames():
         pass
     verification = follower.verification
@@ -812,7 +812,7 @@ def run_one_episode(session, index, *, evaluations=None):
         try:
             if not begun or errors:
                 raise RuntimeError("episode did not reach a verified clean finish boundary")
-            verification = verify_physical_archive(directory)
+            verification = verify_physical_archive(directory, timeout_s=settings["scoring_drain_timeout_s"])
             if result.get("execution_status") == "cancelled":
                 result.update(scoring_status="cancelled", success=False)
             else:
