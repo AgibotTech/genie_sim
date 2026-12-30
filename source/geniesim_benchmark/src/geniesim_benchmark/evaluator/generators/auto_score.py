@@ -333,9 +333,9 @@ def auto_score(
         false_count = len(re.findall(r"\[FALSE\]", reasoning, re.IGNORECASE))
 
         # If counts not provided by LLM, derive from [TRUE]/[FALSE] tags
-        if satisfied_count is None and true_count > 0:
+        if satisfied_count is None and (true_count + false_count) > 0:
             satisfied_count = true_count
-            print(f"[auto_score] Derived satisfied_count from [TRUE] tags: {satisfied_count}")
+            print(f"[auto_score] Derived satisfied_count from [TRUE]/[FALSE] tags: {satisfied_count}")
 
         if total_count is None and (true_count + false_count) > 0:
             total_count = true_count + false_count
