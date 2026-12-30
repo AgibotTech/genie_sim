@@ -315,6 +315,7 @@ class Ros_Extrater:
                         tf_topics[connection.topic] = {}
                         if connection.msgcount < physics_message_step:
                             physics_message_step = connection.msgcount
+                # Compare in the same four-decimal time grid used to build the chunk.
                 t_start, t_end = float(chunk[0]), float(chunk[-1])
                 for connection, timestamp, msg in reader.messages():
                     if connection.msgtype == "sensor_msgs/msg/Image":
@@ -322,9 +323,9 @@ class Ros_Extrater:
                         current_time = (float)(image_msg.header.stamp.sec) + (float)(
                             image_msg.header.stamp.nanosec
                         ) * np.power(10.0, -9)
-                        if current_time < t_start or current_time > t_end:
-                            continue
                         key = round(current_time, 4)
+                        if key < t_start or key > t_end:
+                            continue
                         if key not in image_topics[connection.topic]:
                             image_topics[connection.topic][key] = msg
                     elif connection.msgtype == "sensor_msgs/msg/JointState" and (
@@ -334,9 +335,9 @@ class Ros_Extrater:
                         current_time = (float)(joint_msg.header.stamp.sec) + (float)(
                             joint_msg.header.stamp.nanosec
                         ) * np.power(10.0, -9)
-                        if current_time < t_start or current_time > t_end:
-                            continue
                         key = round(current_time, 4)
+                        if key < t_start or key > t_end:
+                            continue
                         if key not in joint_topics[connection.topic]:
                             joint_topics[connection.topic][key] = msg
                     elif connection.topic == "/tf":
@@ -344,9 +345,9 @@ class Ros_Extrater:
                         current_time = (float)(tf_msg.transforms[0].header.stamp.sec) + (float)(
                             tf_msg.transforms[0].header.stamp.nanosec
                         ) * np.power(10.0, -9)
-                        if current_time < t_start or current_time > t_end:
-                            continue
                         key = round(current_time, 4)
+                        if key < t_start or key > t_end:
+                            continue
                         if key not in tf_topics[connection.topic]:
                             tf_topics[connection.topic][key] = msg
                     elif connection.topic == "/tf_static":
@@ -357,9 +358,9 @@ class Ros_Extrater:
                         current_time = (float)(rgb_msg.header.stamp.sec) + (float)(
                             rgb_msg.header.stamp.nanosec
                         ) * np.power(10.0, -9)
-                        if current_time < t_start or current_time > t_end:
-                            continue
                         key = round(current_time, 4)
+                        if key < t_start or key > t_end:
+                            continue
                         if key not in rgb_topics[connection.topic]:
                             rgb_topics[connection.topic][key] = msg
 
