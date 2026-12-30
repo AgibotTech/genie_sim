@@ -29,6 +29,10 @@ class BasePolicy:
         """Called at the beginning of an episode."""
         pass
 
+    def set_episode_idx(self, idx):
+        """Called before each episode; policies that track episodes override this."""
+        pass
+
     def set_robot(self, robot, cam_dict):
         pass
 
