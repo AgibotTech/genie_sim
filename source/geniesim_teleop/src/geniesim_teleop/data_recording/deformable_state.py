@@ -125,6 +125,9 @@ class DeformableStateDecoder:
 
         self.info = info
         self.instances = sorted(info.get("instances") or [], key=lambda item: int(item["binding_index"]))
+        # Per-mesh row counts cannot catch extra rows for an undeclared binding.
+        if np.any(mapping["binding_index"] >= len(self.instances)):
+            raise ValueError("deformable mapping contains an unknown binding index")
         self._bindings: list[tuple[dict[str, Any], np.ndarray, np.ndarray]] = []
         seen_paths = set()
         for expected_index, item in enumerate(self.instances):
