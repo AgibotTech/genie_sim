@@ -106,7 +106,7 @@ class WokContactSampler:
                 self._pan[geom] = labels[body] == pan_label
                 self._hand[geom] = labels[body] in hand_labels
         if not self._pan.any() or not self._hand.any() or not self._support.any():
-            raise ValueError("MJWarp geom mapping lacks wok, right-hand or static support collision shapes")
+            raise ValueError("MJWarp geom mapping lacks wok, hand or static support collision shapes")
         # Validate the native data surface now, before scoring can start.
         self._data()
 

@@ -24,6 +24,7 @@ import numpy as np
 import yaml
 
 from geniesim_benchmark.plugins.logger import Logger
+from geniesim_benchmark.utils.comm.history import HistoryConfig, parse_history_config
 from geniesim_benchmark.utils.comm.retry import (
     TRANSIENT_EXC_TYPES,
     get_recv_timeout,
@@ -75,8 +76,12 @@ def _empty(channel):
 @dataclass(frozen=True)
 class ActionChunk:
     targets: tuple
-    history_interval: int
+    history: HistoryConfig
     optional_channels: Mapping
+
+    @property
+    def history_interval(self):
+        return self.history.interval
 
 
 def parse_result(result, *, measured_positions=None, ik_solver=None, robot_usd_path=None):
@@ -100,9 +105,6 @@ def parse_result(result, *, measured_positions=None, ik_solver=None, robot_usd_p
     count = len(channels["left_arm"])
     if any(len(rows) != count for rows in (*channels.values(), *optional.values())):
         raise ValueError("all action channels must have the same nonzero row count")
-    interval = result.get("hist_frame_interval", 0)
-    if type(interval) is not int or interval < 0:
-        raise ValueError("hist_frame_interval must be a nonnegative integer")
     if any(result[name].get("kind") == "EEF_ABS" for name in ("left_arm", "right_arm")):
         from geniesim_benchmark.utils.eef_control import convert_eef_result
         from geniesim_benchmark.utils.ikfk_utils import get_shared_ikfk_solver
@@ -136,7 +138,7 @@ def parse_result(result, *, measured_positions=None, ik_solver=None, robot_usd_p
         )
         for i in range(count)
     )
-    return ActionChunk(targets, interval, MappingProxyType(optional))
+    return ActionChunk(targets, parse_history_config(result), MappingProxyType(optional))
 
 
 def validate_identity(identity):

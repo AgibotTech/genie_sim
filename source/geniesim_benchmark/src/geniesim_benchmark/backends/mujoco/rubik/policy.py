@@ -6,12 +6,13 @@
 
 from contextlib import ExitStack
 from inspect import signature
-from io import BytesIO
 import logging
 import time
 import msgpack
 import numpy as np
 from PIL import Image
+
+from geniesim_benchmark.utils.comm.history import encode_jpeg
 
 
 class PolicyError(RuntimeError):
@@ -24,16 +25,7 @@ class InferenceError(RuntimeError):
 
 def payload_for(env, episode, images, prompt="Solve the Rubik's Cube", task_segments=()):
     now = time.time_ns()
-    encoded = {}
-    for name, image in images.items():
-        buffer = BytesIO()
-        Image.fromarray(image).save(buffer, format="JPEG", quality=95)
-        encoded[name] = {
-            "encoding": "JPEG",
-            "image_data": buffer.getvalue(),
-            "height": image.shape[0],
-            "width": image.shape[1],
-        }
+    encoded = {name: encode_jpeg(Image.fromarray(image)) for name, image in images.items()}
     payload = {
         "method": "infer",
         "params": {
@@ -89,8 +81,6 @@ def parse_actions(
         raise PolicyError("episode_done must be boolean")
     if result.get("head") or result.get("waist") or result.get("wheels"):
         raise PolicyError("The reference model has a fixed head, torso and chassis")
-    if result.get("hist_frame_interval", 0):
-        raise PolicyError("History images are not implemented in the native Rubik interface")
     try:
         if any(
             isinstance(result.get(key), dict) and result[key].get("kind") == "EEF_ABS"

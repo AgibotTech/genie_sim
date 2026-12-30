@@ -84,7 +84,8 @@ def test_episode_keeps_physical_state_after_scoring_and_failures(tmp_path, monke
             if failure == "scorer_stop":
                 raise RuntimeError("scorer still running")
 
-    def verify(directory):
+    def verify(directory, *, timeout_s):
+        assert timeout_s == settings["scoring_drain_timeout_s"]
         assert events[-1] == "native_close"
         assert (archive / "particle_q.bin").exists()
         events.append("verify")
@@ -111,7 +112,7 @@ def test_episode_keeps_physical_state_after_scoring_and_failures(tmp_path, monke
         wait_timeout=1,
         infer_timeout=1,
         scoring_execution="streaming",
-        scoring_drain_timeout_s=1,
+        scoring_drain_timeout_s=47,
         instruction="Fold",
         max_steps=1,
         action_chunk_steps=1,

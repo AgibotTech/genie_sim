@@ -24,6 +24,7 @@ from geniesim_benchmark.plugins.output_system.dexhand2 import (
     make_evaluation,
     write_summary,
 )
+from geniesim_benchmark.utils.comm.history import history_frame
 
 from .corobot import CorobotClient, JointGroups, build_payload
 from .images import RosImages
@@ -151,6 +152,8 @@ def run_episode(
         if not chunk.targets:
             raise ValueError("model returned an empty action chunk without episode_done")
         history_interval = chunk.history_interval
+        count = min(len(chunk.targets), max_steps - steps)
+        sample_steps = chunk.history.sample_steps(count) if history_interval else range(0)
         history = []
         client.resume()
         for index, target in enumerate(chunk.targets):
@@ -171,7 +174,7 @@ def run_episode(
                 reason = evaluation.failure_reason
                 client.pause()
                 break
-            collect = history_interval > 0 and index > 0 and index % history_interval == 0
+            collect = index + 1 in sample_steps
             last = index == len(chunk.targets) - 1 or steps == max_steps
             if collect or last:
                 state, stamp_ns, frames = pause_observation(client, images, timeout_s=observation_timeout_s)
@@ -181,13 +184,7 @@ def run_episode(
                     reason = evaluation.failure_reason
                     break
                 if collect:
-                    encoded = build_payload(
-                        {**initial, **{name: value for name, value in _positions(state).items() if name in active}},
-                        frames,
-                        instruction,
-                        groups=groups,
-                    )["params"]["images"]["head"]
-                    history.append({"head": encoded})
+                    history.append(history_frame(frames, chunk.history))
                 if not last:
                     client.resume()
     result = {

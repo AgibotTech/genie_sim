@@ -14,6 +14,7 @@ source references, not dependencies bundled with this skill:
 
 | Contract | Source path under `source/geniesim_benchmark/src/geniesim_benchmark/` |
 | --- | --- |
+| Shared history settings and native sampling | `utils/comm/history.py` |
 | Main Isaac request, response, history, depth, and termination | `benchmark/policy/corobotpolicy.py` |
 | Embodiment tags, joint order, and gripper conversion | `utils/name_utils.py`, `utils/infer_post_process.py` |
 | Camera intrinsics/extrinsics | `camera_calibration.py` |
@@ -445,8 +446,8 @@ checker trees or score progress.
 ### Native MuJoCo Rubik request
 
 Rubik adds `simulation_time`, `episode_start`, `task_progress`, and a full
-`action_contract`. It does not add main-client depth/calibration, chassis, or
-history fields. Below, typed string placeholders represent arrays/values
+`action_contract`. It supports the same optional RGB history as Isaac and omits
+depth/calibration and chassis fields. Below, typed string placeholders represent arrays/values
 published by the actual environment; they are not the wire types. For example,
 `bounds` is a numeric `[54,2]` array on the wire, not a string. Do not substitute
 invented joint limits or controller settings for the runtime's contract.
@@ -729,7 +730,7 @@ reject chassis control.
 
 ## 5. History feedback
 
-The main Isaac client reads these fields from each ordinary response's `result`:
+Isaac, Newton Wuji, libuipc Wuji and MuJoCo Rubik read these fields from each ordinary response's `result`:
 
 ```json
 {
@@ -755,13 +756,14 @@ The next request can contain:
 {"history": {"interval": 5, "images": [{"head": {"encoding": "JPEG", "image_data": "<binary JPEG bytes>", "height": 400, "width": 640}}]}}
 ```
 
-Each frame is a camera-to-JPEG-record dictionary. The main policy captures all
-three cameras; caller-owned native history can contain a smaller camera set.
-An empty `images` list is valid if no frame was collected. History comes from
-replaying the preceding chunk, not from future steps. Sending a request clears
-the previous buffer; reset also clears it. Omission of both history settings in
-a reply disables main-policy history. Native clients can support only the legacy
-interval or no history; see the runtime differences below.
+Each sample contains synchronized `head`, `hand_left` and `hand_right` JPEG
+records (only the head is shown above). Samples are ordered oldest to newest.
+The first request has no history. For a 40-action chunk with `interval=4`
+and `last_n=8`, the next request contains samples after actions 8, 12, 16,
+20, 24, 28, 32 and 36. Action 40 supplies the current observation.
+Short chunks can yield fewer samples or an empty `images` list. Clients
+never pad with duplicate frames. Each reply configures only its own chunk.
+Omitting both history settings disables history. Reset clears the buffer.
 
 ## 6. Episode lifecycle and terminal replies
 
@@ -808,9 +810,9 @@ parser still requires ordinary action channels.
 | Runtime | Additional requirements and capabilities |
 | --- | --- |
 | Main Isaac `CoRobotPolicy` | Registered embodiments; optional chassis, depth/calibration, nested or legacy history, EEF frames, and the explicit no-action termination above. |
-| Native Newton Wuji | 7+7 arm and 20+20 hand values, native radians, plus optional waist/head. Fixed or absent joints must remain at scene-initial holds. Supports EEF through hard IK. Rejects wheels. Uses legacy `hist_frame_interval`; the request builder can attach caller-owned history. A boolean terminal reply ends the episode without requiring actions. |
-| Native libuipc Wuji | Same 54 controlled arm/hand joints. Optional 5-value waist and 3-value head channels are validated/retained but cannot move scene welds. Supports EEF through verified robot transforms and hard IK. Rejects nonempty wheels. Uses legacy `hist_frame_interval`; current requests retain `task_progress: []`. |
-| Native MuJoCo Rubik | Adds `simulation_time`, `episode_start`, and `action_contract`. Consumes 54-dimensional arm/hand targets and rejects nonempty head/waist/wheels and nonzero legacy history interval. Supports EEF via native IK. Terminal-only replies are accepted. |
+| Native Newton Wuji | 7+7 arm and 20+20 hand values, native radians, plus optional waist/head. Fixed or absent joints must remain at scene-initial holds. Supports EEF through hard IK. Rejects wheels. Supports three-camera RGB history. A boolean terminal reply ends the episode without requiring actions. |
+| Native libuipc Wuji | Same 54 controlled arm/hand joints. Optional 5-value waist and 3-value head channels are validated/retained but cannot move scene welds. Supports EEF through verified robot transforms and hard IK. Rejects nonempty wheels. Supports three-camera RGB history. Requests retain `task_progress: []`. |
+| Native MuJoCo Rubik | Adds `simulation_time`, `episode_start`, and `action_contract`. Consumes 54-dimensional arm/hand targets and rejects nonempty head/waist/wheels. Supports three-camera RGB history. Supports EEF via native IK. Terminal-only replies are accepted. |
 
 Rubik's `action_contract` carries version, units, dimension, channel order, exact
 `joint_names`, per-joint `bounds`, control/timing, and actuator constraints. It

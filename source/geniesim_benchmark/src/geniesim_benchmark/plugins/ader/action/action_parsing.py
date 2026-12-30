@@ -298,6 +298,10 @@ def parse_action(obj: dict, task_progress, env, stage_step_out=None) -> ActionBa
             for item in value:
                 for k, v in item.items():
                     act.add_action(parse_action({k: v}, task_progress, env, stage_step_out))
+            if getattr(env, "init_task_config", {}).get("sub_task_name") == "sending_food":
+                from .custom.tissue_delivery import bind_delivery_checks
+
+                bind_delivery_checks(act)
             return act
         elif key.startswith("ActionSetWaitSome"):
             tail = key[len("ActionSetWaitSome") :].lstrip("_")

@@ -22,6 +22,8 @@ import msgpack
 import numpy as np
 from websockets.sync.client import connect
 
+from geniesim_benchmark.utils.comm.history import HistoryConfig, parse_history_config
+
 
 @dataclass(frozen=True)
 class JointGroups:
@@ -60,7 +62,11 @@ class ActionChunk:
 
     targets: tuple[dict[str, float], ...]
     server_episode_done: bool = False
-    history_interval: int = 0
+    history: HistoryConfig | None = None
+
+    @property
+    def history_interval(self):
+        return self.history.interval if self.history else 0
 
 
 def _finite_positions(positions: Mapping[str, float], label: str) -> dict[str, float]:
@@ -114,7 +120,7 @@ def build_payload(
 
     ``joint_positions`` includes scene-initial holds for fixed/absent joints.
     ``task_progress`` is accepted for caller compatibility but stays local.
-    History frames are the already JPEG-encoded ``{"head": image_dict}``
+    History frames are the already JPEG-encoded three-camera
     entries captured by the caller during the preceding action chunk.
     """
     positions = _finite_positions(joint_positions, "joint_positions")
@@ -200,12 +206,12 @@ def parse_result(
     result = reply.get("result")
     if not isinstance(result, Mapping):
         raise ValueError("CoRobot reply requires a result mapping")
-    interval = _history_interval(result.get("hist_frame_interval", 0) or 0)
+    history = parse_history_config(result)
     done = result.get("episode_done", False)
     if not isinstance(done, bool):
         raise ValueError("episode_done must be a boolean")
     if done:
-        return ActionChunk((), server_episode_done=True, history_interval=interval)
+        return ActionChunk((), server_episode_done=True, history=history)
     if result.get("wheels") is not None:
         raise ValueError("wheels/chassis control is unsupported by Newton evaluation")
     if any(
@@ -281,7 +287,7 @@ def parse_result(
                     raise ValueError(f"fixed/absent joint requires a scene-initial hold: {name}")
                 if not np.allclose(array[:, column], initial[name], rtol=0, atol=1e-6):
                     raise ValueError(f"cannot command fixed/absent joint away from its initial hold: {name}")
-    return ActionChunk(tuple(targets), history_interval=interval)
+    return ActionChunk(tuple(targets), history=history)
 
 
 class CorobotClient:

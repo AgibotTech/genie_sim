@@ -24,9 +24,13 @@ from geniesim_benchmark.plugins.ader.action.action_parsing import parse_action
 from geniesim_benchmark.plugins.ader.action.common_actions import quat_wxyz_to_rotation_matrix
 
 PACKAGE = Path(__file__).resolve().parents[1] / "src/geniesim_benchmark"
-LAYOUTS = PACKAGE / "benchmark/config/llm_task"
-SCENARIOS = sorted(LAYOUTS.glob("keyboard_keycap_swap_*/*/problems.json")) + sorted(
-    (LAYOUTS / "transport_cartons_to_table_wbc").glob("*/problems.json")
+CONFIG = PACKAGE / "benchmark/config"
+TASK_LAYOUTS = (CONFIG / "llm_task", CONFIG / "hidden_templates/llm_task")
+KEYCAP_LAYOUTS = (*TASK_LAYOUTS, CONFIG / "hidden_templates/sources")
+SCENARIOS = sorted(
+    path for layouts in KEYCAP_LAYOUTS for path in layouts.glob("keyboard_keycap_swap_*/*/problems.json")
+) + sorted(
+    path for layouts in TASK_LAYOUTS for path in layouts.glob("transport_cartons_to_table_wbc/*/problems.json")
 )
 
 
@@ -66,7 +70,7 @@ def set_world_pose(stage, path, position, quaternion=(1, 0, 0, 0)):
     UsdGeom.Xformable(prim).MakeMatrixXform().Set(world * parent.GetInverse())
 
 
-@pytest.mark.parametrize("problems", SCENARIOS, ids=lambda p: f"{p.parent.parent.name}/{p.parent.name}")
+@pytest.mark.parametrize("problems", SCENARIOS, ids=lambda p: str(p.parent.relative_to(CONFIG)))
 def test_only_the_moving_body_determines_task_credit(problems):
     problem = json.loads(problems.read_text())["problem1"]
     keycap = problems.parent.parent.name.startswith("keyboard_keycap_swap_")

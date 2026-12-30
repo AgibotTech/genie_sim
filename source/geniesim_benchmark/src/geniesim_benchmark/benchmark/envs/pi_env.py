@@ -8,6 +8,7 @@ import logging
 import numpy as np
 
 from .dummy_env import DummyEnv
+from ..terminal_validation import TerminalValidation
 from .chassis_pose import SwervePosePlanner
 
 from geniesim_benchmark.plugins.logger import Logger
@@ -1032,11 +1033,14 @@ class PiEnv(DummyEnv):
         self.finish_on_current_frame()
         return observation
 
-    def finish_on_current_frame(self):
+    def finish_on_current_frame(self, termination=None):
+        # Sample exactly once. Only the outer loop may advance the simulation,
+        # never this callback on the simulator thread.
         self.task.step(self)
         self.action_update()
-        self.has_done = True
-        logger.info("Policy episode_done: last action executed and checker evaluated at step %s", self.current_step)
+        self.terminal_validation = TerminalValidation(self, termination)
+        self.has_done = not self.terminal_validation.pending(self)
+        logger.info("Policy episode_done: terminal frame evaluated at step %s", self.current_step)
 
     def step(self, action, *, final_action=False):
         if action is None:

@@ -214,7 +214,7 @@ class WokEvaluator:
             raise ValueError("wok evaluation requires real food objects")
         hand = _array(sample.hand_points, width=3)
         if len(hand) == 0:
-            raise ValueError("wok evaluation requires right-hand body positions")
+            raise ValueError("wok evaluation requires hand body positions")
         for name in ("hand_contact", "support_contact"):
             if not isinstance(getattr(sample, name), (bool, np.bool_)):
                 raise ValueError(f"{name} must be a boolean")
@@ -412,9 +412,11 @@ class WokEvaluationSampler:
         self._pan_id = int(plugin.pan_id)
         if not 0 <= self._pan_id < len(labels) or labels[self._pan_id] != "chef_wok":
             raise ValueError("chef wok body index/label mismatch")
-        self._hand_ids = np.array([i for i, name in enumerate(labels) if name.startswith("hand_r_")], dtype=np.int64)
+        self._hand_ids = np.array(
+            [i for i, name in enumerate(labels) if name.startswith(("hand_l_", "hand_r_"))], dtype=np.int64
+        )
         if not len(self._hand_ids):
-            raise ValueError("no right Wuji hand bodies found")
+            raise ValueError("no Wuji hand bodies found")
         shape_labels = [str(label).rsplit("/", 1)[-1] for label in model.shape_label]
         shape_body = _array(model.shape_body).astype(np.int64)
         shape_poses = _array(model.shape_transform, width=7)

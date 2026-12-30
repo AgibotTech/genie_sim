@@ -11,6 +11,7 @@ from typing import Dict
 
 from .base import BasePolicy
 from geniesim_benchmark.plugins.logger import Logger
+from geniesim_benchmark.utils.comm.history import parse_history_config
 from geniesim_benchmark.utils.comm.retry import (
     InferenceServiceError,
     get_recv_timeout,
@@ -745,57 +746,6 @@ class CoRobotPolicy(BasePolicy):
 
         return result
 
-    def _parse_history_config(self, result_dict):
-        """Parse the server's history-capture config from its response.
-
-        Prefers the nested `history: {interval, last_n, resolution}` block;
-        falls back to the legacy top-level `hist_frame_interval` for servers
-        that only set that field. Any malformed sub-field is treated as
-        absent (falls back to default behavior) rather than failing the
-        whole response.
-
-        Returns (interval, last_n, resolution) where `resolution` maps a
-        payload camera name (subset of `_FRAME_CAMERAS` keys) to a validated
-        (width, height) tuple.
-        """
-
-        def _to_nonneg_int(value):
-            try:
-                return max(int(value or 0), 0)
-            except (TypeError, ValueError):
-                return 0
-
-        history_cfg = result_dict.get("history")
-        if not isinstance(history_cfg, dict):
-            history_cfg = {}
-
-        interval = _to_nonneg_int(history_cfg.get("interval"))
-        if interval == 0:
-            interval = _to_nonneg_int(result_dict.get("hist_frame_interval"))
-
-        last_n = _to_nonneg_int(history_cfg.get("last_n"))
-
-        resolution = {}
-        raw_resolution = history_cfg.get("resolution")
-        if isinstance(raw_resolution, dict):
-            for cam, size in raw_resolution.items():
-                if cam not in self._FRAME_CAMERAS:
-                    continue
-                # Only a 2-sequence of scalars is a valid size; anything else
-                # (dict, short list, string, non-iterable) is treated as absent
-                # rather than raising — a malformed field must not take the
-                # response (and the whole inference) down.
-                if not isinstance(size, (list, tuple)) or len(size) < 2:
-                    continue
-                try:
-                    width, height = int(size[0]), int(size[1])
-                except (TypeError, ValueError):
-                    continue
-                if width > 0 and height > 0:
-                    resolution[cam] = (width, height)
-
-        return interval, last_n, resolution
-
     @staticmethod
     def _to_bool(value):
         """Coerce a response field to bool without the `bool("false") is True`
@@ -840,7 +790,7 @@ class CoRobotPolicy(BasePolicy):
             self._update_server_episode_done(inner)
             actions = self._parse_result(inner)
             # Match main's history protocol; omitted history disables capture.
-            self._hist_frame_interval, self._hist_last_n, self._hist_resolution = self._parse_history_config(inner)
+            self._hist_frame_interval, self._hist_last_n, self._hist_resolution = parse_history_config(inner)
             self._need_depth = self._parse_need_depth(inner)
             n = max(len(actions), 1)
             self.action_buffer = deque(actions, maxlen=n)

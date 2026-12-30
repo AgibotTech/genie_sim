@@ -32,6 +32,7 @@ from geniesim_benchmark.plugins.output_system.checkpoint import (
     atomic_write_json,
     digest,
 )
+from geniesim_benchmark.utils.comm.history import history_frame, parse_history_config
 
 from .config import load_config, config_dict
 from .cameras import calibration
@@ -97,12 +98,15 @@ def run_episode(env, cfg, policy, index, scramble, directory, scene=None, *, eva
             env.open_viewer()
         policy.reset()
         native_ik = None
+        history = None
         while env.steps < max_steps and not scorer.success:
             if env.viewer is not None:
                 env.viewer.sync()
             images = env.images() if cfg.rubik.render else {}
             capture(images)
             payload = payload_for(env, index, images, cfg.rubik.prompt, cfg.rubik.segments)
+            if history is not None:
+                payload["params"]["history"] = history
             if inference_count == 0:
                 (directory / "initial_observation.msgpack").write_bytes(msgpack.packb(payload, use_bin_type=True))
                 for name, image in images.items():
@@ -146,6 +150,9 @@ def run_episode(env, cfg, policy, index, scramble, directory, scene=None, *, eva
             arm_maximum_projection = max(arm_maximum_projection, projection.get("arm_maximum_projection_radians", 0.0))
             projection_count += projection.get("changed_values", 0)
             maximum_projection = max(maximum_projection, projection.get("maximum_projection_radians", 0.0))
+            settings = parse_history_config(result) if cfg.rubik.render and not done else None
+            history = {"interval": settings.interval, "images": []} if settings and settings.interval else None
+            sample_steps = settings.sample_steps(len(actions)) if history else range(0)
             for reply_row, action in enumerate(actions):
                 action_started = time.monotonic()
                 action_start_step = env.steps
@@ -172,8 +179,13 @@ def run_episode(env, cfg, policy, index, scramble, directory, scene=None, *, eva
                         status, reason = "success", "solved_and_held" if cfg.rubik.hold_seconds else "cube_solved"
                         break
                 samples.append(sample if env.steps else initial)
-                if recording is not None:
-                    capture(env.images())
+                # Count completed control actions, independent of MuJoCo substeps.
+                collect = reply_row + 1 in sample_steps and not scorer.success and env.steps < max_steps
+                if recording is not None or collect:
+                    frames = env.images()
+                    capture(frames)
+                    if collect:
+                        history["images"].append(history_frame(frames, settings))
                 if env.viewer is not None:
                     env.viewer.pace(action_started, (env.steps - action_start_step) * env.model.opt.timestep)
                 if scorer.success or env.steps >= max_steps:
