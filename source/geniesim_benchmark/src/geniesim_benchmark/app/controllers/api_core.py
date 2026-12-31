@@ -1137,6 +1137,14 @@ class APICore:
     def apply_chassis_action(self, positions, velocities):
         return self.run_on_physics_loop(self._apply_chassis_action, positions, velocities)
 
+    def apply_gripper_command(self, target_positions, target_joint_names):
+        """Apply a gripper command using the configured contact controller."""
+        return self.run_on_physics_loop(
+            self._apply_gripper_command,
+            [float(v) for v in target_positions],
+            list(target_joint_names),
+        )
+
     def add_usd_obj(
         self,
         usd_path,
@@ -2085,6 +2093,9 @@ class APICore:
         self.gripper_control_joint = robot.gripper_control_joint
         self.opened_positions = robot.opened_positions
         self.closed_velocities = robot.closed_velocities
+        self.gripper_control_mode = robot.gripper_control_mode
+        self.opened_velocities = robot.opened_velocities
+        self.gripper_close_threshold = robot.gripper_close_threshold
         self.cameras = robot.cameras
         self.is_single_gripper = robot.is_single
         self.gripper_type = robot.gripper_type
@@ -2504,6 +2515,78 @@ class APICore:
                 self.target_joints_pose = []
             elif self.ui_builder.reached:
                 self.target_joints_pose = []
+
+    def _apply_gripper_command(self, target_positions, target_joint_names):
+        if self.gripper_control_mode != "force_velocity":
+            self._set_joint_positions_batched(
+                [(target_positions, [self.robot_joint_indices[name] for name in target_joint_names], True)]
+            )
+            return
+
+        articulation = self._get_articulation()
+        if articulation is None:
+            raise RuntimeError("robot articulation is unavailable")
+
+        target_by_name = dict(zip(target_joint_names, target_positions))
+        dof_names = list(articulation.dof_names)
+        dof_indices = {name: idx for idx, name in enumerate(dof_names)}
+        current_positions = np.asarray(articulation.get_joint_positions(), dtype=float)
+        joint_positions = [None] * len(dof_names)
+        joint_velocities = [None] * len(dof_names)
+        has_position = False
+        has_velocity = False
+
+        for side in ("left", "right"):
+            names = self.finger_names.get(side, [])
+            if len(names) < 2:
+                continue
+            indices = [dof_indices[name] for name in names]
+            control_name = names[0]
+            if control_name not in target_by_name:
+                continue
+            control_target = float(target_by_name[control_name])
+            # The policy exposes the active outer joint only. The inner joint
+            # is a mimic follower in the asset, but receives the same velocity
+            # command here to match the collection controller.
+            targets = [control_target] * len(names)
+            # The converter emits 0 for close and -0.785 for open. After the
+            # benchmark sign flip, the simulator target is 0 for close and a
+            # positive angle for open. Treat the transition band as opening so
+            # a closing command never switches to a position servo in contact.
+            closing = max(targets) <= self.gripper_close_threshold
+            drive_path = self.gripper_control_joint[side]
+            drive_prim = self._stage.GetPrimAtPath(drive_path)
+            drive = UsdPhysics.DriveAPI.Get(drive_prim, self.gripper_type)
+            if not drive:
+                raise RuntimeError(f"No gripper drive at {drive_path}")
+
+            if closing:
+                current_drive_position = abs(float(current_positions[indices[0]]))
+                drive.GetStiffnessAttr().Set(0.0)
+                drive.GetMaxForceAttr().Set(float(self.gripper_max_force + 2 * current_drive_position))
+                for idx, velocity in zip(indices, self.closed_velocities[side]):
+                    joint_velocities[idx] = float(velocity)
+                has_velocity = True
+            else:
+                drive.GetStiffnessAttr().Set(0.0)
+                drive.GetMaxForceAttr().Set(float(self.gripper_max_force))
+                for idx, target, velocity in zip(indices, targets, self.opened_velocities[side]):
+                    joint_positions[idx] = target
+                    joint_velocities[idx] = float(velocity)
+                has_position = True
+                has_velocity = True
+
+        if not has_position and not has_velocity:
+            return
+
+        from isaacsim.core.utils.types import ArticulationAction
+
+        articulation.apply_action(
+            ArticulationAction(
+                joint_positions=joint_positions if has_position else None,
+                joint_velocities=joint_velocities if has_velocity else None,
+            )
+        )
 
     # Add objects
     def _add_usd_object(

@@ -74,5 +74,10 @@ class RobotCfg(Robot):
         self.gripper_control_joint = robot_cfg["gripper"]["gripper_control_joint"]
         self.opened_positions = robot_cfg["gripper"]["opened_positions"]
         self.closed_velocities = robot_cfg["gripper"]["closed_velocities"]
+        self.gripper_control_mode = robot_cfg["gripper"].get("control_mode", "position")
+        self.opened_velocities = robot_cfg["gripper"].get(
+            "opened_velocities", {side: [40, 40] for side in ("left", "right")}
+        )
+        self.gripper_close_threshold = float(robot_cfg["gripper"].get("close_threshold", 0.45))
         self.action_deltas = np.array([-0.1, -0.1])
         self.perception = robot_cfg["perception"] if "perception" in robot_cfg else None
